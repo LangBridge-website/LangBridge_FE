@@ -233,7 +233,7 @@ export default function TranslationsFavorites() {
 	const [selectedStatuses, setSelectedStatuses] = useState<DocumentState[]>([]);
   const [sortOption, setSortOption] = useState<DocumentSortOption>({
 		field: "createdAt",
-		order: "asc",
+		order: "desc",
 	});
 	const [categoryMap, setCategoryMap] = useState<Map<number, string>>(
 		new Map(),
@@ -241,6 +241,9 @@ export default function TranslationsFavorites() {
 	const [startTranslationLoading, setStartTranslationLoading] = useState(false);
 	const [continueTranslationLoading, setContinueTranslationLoading] =
 		useState(false);
+	const [memoPreviewRow, setMemoPreviewRow] = useState<
+		(RowItem & { latestHandover?: DocumentResponse["latestHandover"] }) | null
+	>(null);
 
 	const completedParagraphsByDocIdRef = useRef<Map<number, number[]>>(new Map());
 	const copiesBySourceIdRef = useRef<Map<number, RowItem[]>>(new Map());
@@ -273,9 +276,12 @@ export default function TranslationsFavorites() {
 				if (doc.adminSessionCopyDocumentId != null)
 					listItem.adminSessionCopyDocumentId = doc.adminSessionCopyDocumentId;
 				if (doc.adminSessionUser) listItem.adminSessionUser = doc.adminSessionUser;
-				const row: RowItem = { ...listItem };
+				const row: RowItem & {
+					latestHandover?: DocumentResponse["latestHandover"];
+				} = { ...listItem };
 				if (doc.createdBy?.id != null) row.createdById = doc.createdBy.id;
 				row.hasHandoverRequest = !!doc.latestHandover;
+				row.latestHandover = doc.latestHandover;
 				return row;
 			});
 		},
@@ -920,7 +926,7 @@ export default function TranslationsFavorites() {
 
 	const numberColumn: TableColumn<RowItem> = {
 		key: "rowNumber",
-		label: "생성 문서",
+		label: "번역 수",
 		sortKey: "generatedCopyCount",
 		width: "minmax(2.5rem, max-content)",
 		align: "center",
@@ -969,7 +975,7 @@ export default function TranslationsFavorites() {
 			key: "title",
 			label: "문서 제목",
 			sortKey: "title",
-			width: "minmax(2.5rem, 1fr)",
+			width: "minmax(120px, 1fr)",
       render: (item) => {
 				const isFavorite = favoritedDocumentIds.has(item.id);
 				const row = item as RowItem;
@@ -978,8 +984,8 @@ export default function TranslationsFavorites() {
 					<div
 						style={{
 							display: "flex",
-							alignItems: "flex-start",
-							gap: "3px",
+							alignItems: "center",
+							gap: "4px",
 							paddingLeft: item.isCopyRow ? 18 : 0,
 							minWidth: 0,
 							width: "100%",
@@ -1026,13 +1032,12 @@ export default function TranslationsFavorites() {
 								color: "#000000",
 								fontSize: "12px",
 								minWidth: 0,
-								whiteSpace: "normal",
+								flex: "1 1 0",
+								display: "block",
+								whiteSpace: "nowrap",
 								overflow: "hidden",
-								display: "-webkit-box",
-								WebkitLineClamp: 2,
-								WebkitBoxOrient: "vertical" as const,
-								lineHeight: 1.28,
-								wordBreak: "break-word",
+								textOverflow: "ellipsis",
+								lineHeight: 1.3,
 							}}
 							title={item.title}
 						>
@@ -1066,7 +1071,7 @@ export default function TranslationsFavorites() {
 									flexShrink: 0,
 								}}
 							>
-								(복사본)
+								(번역본)
 							</span>
 						)}
           </div>
@@ -1136,20 +1141,39 @@ export default function TranslationsFavorites() {
 					);
 				}
 				if (row.hasHandoverRequest) {
+					const rowWithHandover = row as RowItem & {
+						latestHandover?: DocumentResponse["latestHandover"];
+					};
 					return wrapStatus(
-						<span
-							style={{
-								display: "inline-block",
-								padding: "2px 5px",
-								borderRadius: "4px",
-								fontSize: "10px",
-								fontWeight: 500,
-								backgroundColor: "#E8F0E8",
-								color: "#2E7D32",
-							}}
-						>
-							인계 요청
-						</span>,
+						<>
+							<StatusBadge status={item.status} compact />
+							<button
+								type="button"
+								onClick={(e) => {
+									e.stopPropagation();
+									setMemoPreviewRow(rowWithHandover);
+								}}
+								title={
+									rowWithHandover.latestHandover?.memo
+										? `메모 확인: ${rowWithHandover.latestHandover.memo}`
+										: "메모 확인"
+								}
+								style={{
+									display: "inline-flex",
+									alignItems: "center",
+									padding: "2px 6px",
+									borderRadius: "4px",
+									fontSize: "10px",
+									fontWeight: 600,
+									backgroundColor: "#E8F5E9",
+									color: "#2E7D32",
+									border: "1px solid #A5D6A7",
+									cursor: "pointer",
+								}}
+							>
+								메모 확인
+							</button>
+						</>,
 					);
 				}
 				return wrapStatus(<StatusBadge status={item.status} compact />);
@@ -1883,7 +1907,8 @@ export default function TranslationsFavorites() {
           </div>
         ) : (
           <Table
-						columnGap="0.1rem"
+						fitWidth
+						columnGap="0.35rem"
             columns={columns}
 						data={tableData}
 						onRowClick={(item) => {
@@ -1931,6 +1956,135 @@ export default function TranslationsFavorites() {
           />
         )}
       </div>
+
+      {/* 메모 확인 모달 */}
+      {memoPreviewRow && memoPreviewRow.latestHandover && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            backgroundColor: "rgba(0, 0, 0, 0.45)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 1100,
+            padding: "16px",
+          }}
+          onClick={() => setMemoPreviewRow(null)}
+        >
+          <div
+            style={{
+              backgroundColor: colors.surface,
+              borderRadius: "10px",
+              border: `1px solid ${colors.border}`,
+              width: "480px",
+              maxWidth: "100%",
+              padding: "22px",
+              boxShadow: "0 12px 32px rgba(0,0,0,0.16)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3
+              style={{
+                fontSize: "16px",
+                fontWeight: 600,
+                color: "#111827",
+                marginBottom: "14px",
+              }}
+            >
+              메모 확인
+            </h3>
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "12px",
+                marginBottom: "18px",
+                fontSize: "13px",
+              }}
+            >
+              {memoPreviewRow.latestHandover.handedOverBy && (
+                <div style={{ color: colors.secondaryText }}>
+                  작성자:{" "}
+                  <strong style={{ color: "#111827" }}>
+                    {memoPreviewRow.latestHandover.handedOverBy.name}
+                  </strong>
+                  {memoPreviewRow.latestHandover.handedOverAt && (
+                    <span>
+                      {" "}
+                      ·{" "}
+                      {new Date(
+                        memoPreviewRow.latestHandover.handedOverAt,
+                      ).toLocaleString("ko-KR")}
+                    </span>
+                  )}
+                </div>
+              )}
+              <div>
+                <div
+                  style={{
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    color: colors.secondaryText,
+                    marginBottom: "4px",
+                  }}
+                >
+                  남은 작업 / 참고 메모
+                </div>
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: "6px",
+                    backgroundColor: "#FFFBEB",
+                    border: "1px solid #FDE68A",
+                    whiteSpace: "pre-wrap",
+                    lineHeight: 1.55,
+                    color: "#111827",
+                  }}
+                >
+                  {memoPreviewRow.latestHandover.memo}
+                </div>
+              </div>
+              {memoPreviewRow.latestHandover.terms && (
+                <div>
+                  <div
+                    style={{
+                      fontSize: "12px",
+                      fontWeight: 600,
+                      color: colors.secondaryText,
+                      marginBottom: "4px",
+                    }}
+                  >
+                    주의 용어 / 표현
+                  </div>
+                  <div
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: "6px",
+                      backgroundColor: "#F9FAFB",
+                      border: `1px solid ${colors.border}`,
+                      whiteSpace: "pre-wrap",
+                      lineHeight: 1.55,
+                      color: "#111827",
+                    }}
+                  >
+                    {memoPreviewRow.latestHandover.terms}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+              <Button
+                variant="secondary"
+                onClick={() => setMemoPreviewRow(null)}
+                style={{ fontSize: "12px" }}
+              >
+                닫기
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

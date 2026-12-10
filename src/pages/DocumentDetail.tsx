@@ -155,9 +155,9 @@ export default function DocumentDetail() {
 	const [aiDraftHtml, setAiDraftHtml] = useState<string>("");
 	const [currentVersionHtml, setCurrentVersionHtml] = useState<string>("");
 
-	// 패널 접기/전체화면 상태
+	// 패널 접기/전체화면 상태 — 기본값: AI 초벌 숨김(원문 + 현재 번역문 2분할)
 	const [collapsedPanels, setCollapsedPanels] = useState<Set<string>>(
-		new Set(),
+		() => new Set(["aiDraft"]),
 	);
 	const [fullscreenPanel, setFullscreenPanel] = useState<string | null>(null);
 
@@ -642,14 +642,14 @@ export default function DocumentDetail() {
 	const panels = [
 		{
 			id: "original",
-			title: "원문 (Version 0)",
+			title: "원문",
 			ref: originalIframeRef,
 			html: originalHtml,
 			hasContent: !!originalHtml,
 		},
 		{
 			id: "aiDraft",
-			title: "AI 초벌 번역 (Version 1)",
+			title: "AI 초벌 (참고)",
 			ref: aiDraftIframeRef,
 			html: aiDraftHtml,
 			hasContent: !!aiDraftHtml,
@@ -667,6 +667,39 @@ export default function DocumentDetail() {
 		(p) => !collapsedPanels.has(p.id) && p.hasContent,
 	);
 	const hasFullscreen = fullscreenPanel !== null;
+	const isSplitViewMode =
+		!collapsedPanels.has("original") &&
+		collapsedPanels.has("aiDraft") &&
+		!collapsedPanels.has("currentVersion");
+	const isFocusOnlyMode =
+		collapsedPanels.has("original") &&
+		collapsedPanels.has("aiDraft") &&
+		!collapsedPanels.has("currentVersion");
+	const isAiDraftVisible = !collapsedPanels.has("aiDraft");
+
+	const applySplitViewMode = () => {
+		setFullscreenPanel(null);
+		setCollapsedPanels(new Set(["aiDraft"]));
+	};
+
+	const applyFocusOnlyMode = () => {
+		setFullscreenPanel(null);
+		setCollapsedPanels(new Set(["original", "aiDraft"]));
+	};
+
+	const toggleAiDraftPanel = () => {
+		setFullscreenPanel(null);
+		setCollapsedPanels((prev) => {
+			const next = new Set(prev);
+			if (next.has("aiDraft")) {
+				next.delete("aiDraft");
+			} else {
+				next.add("aiDraft");
+			}
+			next.delete("currentVersion");
+			return next;
+		});
+	};
 
 	return (
 		<ErrorBoundary>
@@ -923,125 +956,108 @@ export default function DocumentDetail() {
 						)}
 					</div>
 
-					{/* 중앙: 문서 보기 옵션 (체크박스로 각 버전 표시/숨김) */}
+					{/* 중앙: 번역 집중 뷰 모드 전환 바 */}
 					<div
 						style={{
 							display: "flex",
 							alignItems: "center",
-							gap: "16px",
-							padding: "4px 12px",
-							backgroundColor: "#F8F9FA",
-							borderRadius: "6px",
-							border: "1px solid #D3D3D3",
-							flexShrink: 1,
-							minWidth: 0,
-							overflowX: "auto",
-							overflowY: "hidden",
-							maxWidth: "55%",
+							gap: "6px",
+							padding: "4px",
+							backgroundColor: "#F3F4F6",
+							borderRadius: "8px",
+							border: `1px solid ${colors.border}`,
+							flexShrink: 0,
 							whiteSpace: "nowrap",
 						}}
 					>
-						<span
+						<button
+							type="button"
+							onClick={applySplitViewMode}
+							title="원문과 현재 번역문을 나란히 봅니다"
 							style={{
+								padding: "5px 10px",
 								fontSize: "12px",
-								fontWeight: 600,
-								color: colors.primaryText,
-							}}
-						>
-							문서 보기:
-						</span>
-						<label
-							style={{
-								display: "flex",
-								alignItems: "center",
-								gap: "8px",
-								fontSize: "13px",
+								fontWeight: isSplitViewMode ? 600 : 500,
+								borderRadius: "6px",
+								border: "none",
 								cursor: "pointer",
-								fontWeight: 500,
-								color: "#7a4b00",
+								backgroundColor: isSplitViewMode ? "#1F2937" : "transparent",
+								color: isSplitViewMode ? "#FFFFFF" : "#374151",
+								whiteSpace: "nowrap",
 							}}
 						>
-							<input
-								type="checkbox"
-								checked={showOriginalGlossary}
-								onChange={(e) => setShowOriginalGlossary(e.target.checked)}
-								style={{ cursor: "pointer", width: "16px", height: "16px" }}
-							/>
-							<span>Version 0 용어집 적용 구간 보기</span>
-						</label>
-						<label
+							원문 + 번역
+						</button>
+						<button
+							type="button"
+							onClick={applyFocusOnlyMode}
+							title="현재 번역문만 화면 가득 봅니다"
 							style={{
-								display: "flex",
-								alignItems: "center",
-								gap: "8px",
-								fontSize: "13px",
+								padding: "5px 10px",
+								fontSize: "12px",
+								fontWeight: isFocusOnlyMode ? 600 : 500,
+								borderRadius: "6px",
+								border: "none",
 								cursor: "pointer",
-								fontWeight: 500,
+								backgroundColor: isFocusOnlyMode ? "#1F2937" : "transparent",
+								color: isFocusOnlyMode ? "#FFFFFF" : "#374151",
+								whiteSpace: "nowrap",
 							}}
 						>
-							<input
-								type="checkbox"
-								checked={!collapsedPanels.has("original")}
-								onChange={() => togglePanel("original")}
+							번역 집중
+						</button>
+						<div
+							style={{
+								width: "1px",
+								height: "18px",
+								backgroundColor: "#D1D5DB",
+								margin: "0 2px",
+							}}
+						/>
+						<button
+							type="button"
+							onClick={toggleAiDraftPanel}
+							title="필요할 때만 AI 초벌 번역 패널을 열어 비교합니다"
+							style={{
+								padding: "5px 10px",
+								fontSize: "12px",
+								fontWeight: isAiDraftVisible ? 600 : 500,
+								borderRadius: "6px",
+								border: isAiDraftVisible
+									? "1px solid #2563EB"
+									: "1px solid transparent",
+								cursor: "pointer",
+								backgroundColor: isAiDraftVisible ? "#EFF6FF" : "transparent",
+								color: isAiDraftVisible ? "#1D4ED8" : "#4B5563",
+								whiteSpace: "nowrap",
+							}}
+						>
+							AI 초벌 참고
+						</button>
+						{!collapsedPanels.has("original") && (
+							<button
+								type="button"
+								onClick={() => setShowOriginalGlossary((prev) => !prev)}
+								title="원문에서 용어집에 등록된 단어를 강조 표시합니다"
 								style={{
+									padding: "5px 10px",
+									fontSize: "12px",
+									fontWeight: showOriginalGlossary ? 600 : 500,
+									borderRadius: "6px",
+									border: showOriginalGlossary
+										? "1px solid #D97706"
+										: "1px solid transparent",
 									cursor: "pointer",
-									width: "16px",
-									height: "16px",
+									backgroundColor: showOriginalGlossary
+										? "#FFFBEB"
+										: "transparent",
+									color: showOriginalGlossary ? "#B45309" : "#4B5563",
+									whiteSpace: "nowrap",
 								}}
-							/>
-							<span style={{ color: "black" }}>원문 (Version 0)</span>
-						</label>
-						<label
-							style={{
-								display: "flex",
-								alignItems: "center",
-								gap: "8px",
-								fontSize: "13px",
-								cursor: "pointer",
-								fontWeight: 500,
-							}}
-						>
-							<input
-								type="checkbox"
-								checked={!collapsedPanels.has("aiDraft")}
-								onChange={() => togglePanel("aiDraft")}
-								style={{
-									cursor: "pointer",
-									width: "16px",
-									height: "16px",
-								}}
-							/>
-							<span style={{ color: "black" }}>AI 초벌 번역 (Version 1)</span>
-						</label>
-						<label
-							style={{
-								display: "flex",
-								alignItems: "center",
-								gap: "8px",
-								fontSize: "13px",
-								cursor: "pointer",
-								fontWeight: 500,
-							}}
-						>
-							<input
-								type="checkbox"
-								checked={!collapsedPanels.has("currentVersion")}
-								onChange={() => togglePanel("currentVersion")}
-								style={{
-									cursor: "pointer",
-									width: "16px",
-									height: "16px",
-								}}
-							/>
-							<span style={{ color: "black" }}>
-								{currentVersionInfo.version
-									? currentVersionInfo.version.isFinal === true ||
-										currentVersionInfo.versionType === "FINAL"
-										? `현재 버전 (FINAL · Version ${currentVersionInfo.version.versionNumber})`
-										: `현재 버전 (Version ${currentVersionInfo.version.versionNumber})`
-									: "현재 버전"}
-							</span>
-						</label>
+							>
+								용어집 표시
+							</button>
+						)}
 					</div>
 
 					{/* 우측: 채팅 토글 + 액션 버튼 */}
@@ -1089,7 +1105,7 @@ export default function DocumentDetail() {
 									backgroundColor: "#FFFDE7",
 								}}
 							>
-								📋 인계 메모
+								메모 확인
 							</Button>
 						)}
 
@@ -1155,19 +1171,29 @@ export default function DocumentDetail() {
 							if (!panel.hasContent) return null;
 							if (isHidden) return null;
 
+							const isTwoPanelFocus =
+								visiblePanels.length === 2 &&
+								visiblePanels.some((p) => p.id === "original") &&
+								visiblePanels.some((p) => p.id === "currentVersion");
+							const panelFlex = isCollapsed
+								? "0 0 0"
+								: isFullscreen
+									? "1"
+									: isTwoPanelFocus
+										? panel.id === "currentVersion"
+											? "55 1 0%"
+											: "45 1 0%"
+										: `1 1 ${100 / visiblePanels.length}%`;
+
 							return (
 								<div
 									key={panel.id}
 									style={{
-										flex: isCollapsed
-											? "0 0 0"
-											: isFullscreen
-												? "1"
-												: `1 1 ${100 / visiblePanels.length}%`,
+										flex: panelFlex,
 										display: isCollapsed ? "none" : "flex",
 										flexDirection: "column",
 										transition: "flex 0.2s ease",
-										minWidth: isCollapsed ? "0" : "200px",
+										minWidth: isCollapsed ? "0" : "240px",
 									}}
 								>
 									{/* 패널 헤더 */}
@@ -1303,7 +1329,7 @@ export default function DocumentDetail() {
 								marginBottom: "20px",
 							}}
 						>
-							인계 메모 확인
+							메모 확인
 						</h2>
 						<div
 							style={{
@@ -1335,7 +1361,7 @@ export default function DocumentDetail() {
 													flexShrink: 0,
 												}}
 											>
-												인계자
+												작성자
 											</span>
 											<span style={{ fontSize: "13px", color: "#000000" }}>
 												{h.handedOverBy?.name || "-"}
@@ -1356,7 +1382,7 @@ export default function DocumentDetail() {
 													flexShrink: 0,
 												}}
 											>
-												인계 시각
+												작성 시각
 											</span>
 											<span style={{ fontSize: "13px", color: "#000000" }}>
 												{formatLastModifiedDateDisplay(h.handedOverAt)}

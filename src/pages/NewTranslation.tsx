@@ -13,7 +13,11 @@ import { Button } from "../components/Button";
 import { Modal } from "../components/Modal";
 import { WysiwygEditor, type EditorMode } from "../components/WysiwygEditor";
 import { documentApi, type DocumentResponse } from "../services/documentApi";
-import { extractPersistableHtmlFromString } from "../utils/htmlContentUtils";
+import {
+	clearSelectionFormattingInIframe,
+	extractPersistableHtmlFromString,
+	stripHyperlinksInDocument,
+} from "../utils/htmlContentUtils";
 import { translationApi } from "../services/api";
 import { termApi } from "../services/termApi";
 import {
@@ -1283,7 +1287,8 @@ const Step3PreEdit: React.FC<{
 			});
 			linkClickHandlersRef.current.clear();
 
-			// 모든 링크에 클릭 방지 핸들러 추가
+			// 번역본 내 하이퍼링크(<a>) 자동 해제 + 남은 링크 클릭 이동 방지
+			stripHyperlinksInDocument(iframeDoc);
 			const allLinks = iframeDoc.querySelectorAll("a");
 			const preventLinkNavigation = (e: Event) => {
 				e.preventDefault();
@@ -3479,7 +3484,7 @@ const Step3PreEdit: React.FC<{
 							onClick={() => setMode("component")}
 							style={{ fontSize: "12px", padding: "4px 8px" }}
 						>
-							컴포넌트 편집
+							요소 삭제 모드
 						</Button>
 					</div>
 					<div
@@ -3595,12 +3600,7 @@ const Step3PreEdit: React.FC<{
 										iframeRef.current?.contentDocument ||
 										iframeRef.current?.contentWindow?.document;
 									if (!iframeDoc) return;
-									if (iframeDoc.body) {
-										iframeDoc.body.setAttribute("tabindex", "-1");
-										iframeDoc.body.focus();
-									}
-									iframeDoc.execCommand("removeFormat", false);
-									// removeFormat이 border-style:solid 만 남기는 문제 수정
+									clearSelectionFormattingInIframe(iframeDoc);
 									setTimeout(() => {
 										fixDanglingBorderStyle(iframeDoc);
 										syncIframeHtml(iframeDoc);
@@ -3616,7 +3616,7 @@ const Step3PreEdit: React.FC<{
 									color: "#000000",
 									cursor: "pointer",
 								}}
-								title="서식 지우기 (선택 영역)"
+								title="서식 지우기 (볼드·글자 크기·색상·제목 스타일 초기화)"
 							>
 								서식 지우기
 							</button>
@@ -6358,7 +6358,8 @@ const Step5ParallelEdit: React.FC<{
 			});
 			linkClickHandlersRef.current.clear();
 
-			// 모든 링크에 클릭 방지 핸들러 추가
+			// 번역본 내 하이퍼링크(<a>) 자동 해제 + 남은 링크 클릭 이동 방지
+			stripHyperlinksInDocument(iframeDoc);
 			const allLinks = iframeDoc.querySelectorAll("a");
 			const preventLinkNavigation = (e: Event) => {
 				e.preventDefault();
@@ -7119,7 +7120,7 @@ const Step5ParallelEdit: React.FC<{
 													onClick={() => setMode("component")}
 													style={{ fontSize: "11px", padding: "4px 8px" }}
 												>
-													컴포넌트 편집
+													요소 삭제 모드
 												</Button>
 
 												{/* Rich Text 기능 (텍스트 모드일 때만) */}
@@ -7238,22 +7239,11 @@ const Step5ParallelEdit: React.FC<{
 																	translatedIframeRef.current?.contentWindow
 																		?.document;
 																if (!iframeDoc) return;
-																iframeDoc.execCommand("removeFormat", false);
-																// removeFormat이 border-style:solid 만 남기는 문제 수정
-																setTimeout(() => {
-																	iframeDoc
-																		.querySelectorAll("*")
-																		.forEach((el) => {
-																			const htmlEl = el as HTMLElement;
-																			if (
-																				htmlEl.style &&
-																				htmlEl.style.borderStyle === "solid" &&
-																				!htmlEl.style.borderWidth
-																			) {
-																				htmlEl.style.borderWidth = "0";
-																			}
-																		});
-																}, 0);
+																clearSelectionFormattingInIframe(iframeDoc);
+																if (iframeDoc.documentElement) {
+																	currentHtmlRef.current =
+																		iframeDoc.documentElement.outerHTML;
+																}
 															}}
 															style={{
 																padding: "4px 8px",
@@ -7265,7 +7255,7 @@ const Step5ParallelEdit: React.FC<{
 																color: "#000000",
 																cursor: "pointer",
 															}}
-															title="서식 지우기 (선택 영역)"
+															title="서식 지우기 (볼드·글자 크기·색상·제목 스타일 초기화)"
 														>
 															서식 지우기
 														</button>
@@ -8306,16 +8296,18 @@ const Step5ParallelEdit: React.FC<{
 																</div>
 															)}
 														</div>
-														<div
-															style={{
-																width: "1px",
-																height: "20px",
-																backgroundColor: "#C0C0C0",
-																margin: "0 4px",
-															}}
-														/>
-														<button
-															onClick={() => {
+													</>
+												)}
+												<div
+													style={{
+														width: "1px",
+														height: "20px",
+														backgroundColor: "#C0C0C0",
+														margin: "0 4px",
+													}}
+												/>
+												<button
+													onClick={() => {
 																const iframe = translatedIframeRef.current;
 																const iframeDoc =
 																	iframe?.contentDocument ||
@@ -8410,8 +8402,6 @@ const Step5ParallelEdit: React.FC<{
 														>
 															<Redo2 size={16} color="#000000" />
 														</button>
-													</>
-												)}
 											</div>
 											{mode === "component" && (
 												<div

@@ -32,6 +32,7 @@ const TranslationsHandover = lazy(() => import('./pages/TranslationsHandover'));
 const InquiryList = lazy(() => import('./pages/InquiryList'));
 const InquiryDetail = lazy(() => import('./pages/InquiryDetail'));
 const InquiryForm = lazy(() => import('./pages/InquiryForm'));
+const MyActivity = lazy(() => import('./pages/MyActivity'));
 
 function PageLoadingFallback() {
 	return (
@@ -54,11 +55,7 @@ function LazyPage({ children }: { children: ReactNode }) {
 	return <ErrorBoundary>{children}</ErrorBoundary>;
 }
 
-const Activity = () => (
-	<div className="p-8">
-		<h1 className="text-2xl font-bold">내 활동</h1>
-	</div>
-);
+// 내 활동 페이지는 pages/MyActivity.tsx 사용
 
 function App() {
 	return (
@@ -265,7 +262,7 @@ function App() {
 														path="/activity"
 														element={
 															<LazyPage>
-																<Activity />
+																<MyActivity />
 															</LazyPage>
 														}
 													/>

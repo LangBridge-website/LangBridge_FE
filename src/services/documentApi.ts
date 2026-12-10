@@ -233,8 +233,15 @@ export const documentApi = {
   /**
    * 해당 문서를 바탕으로 이어받기용 복사본 생성 (관리자/중간관리자). 원작업자 문서에는 영향 없음.
    */
-  copyForContinuation: async (documentId: number): Promise<DocumentResponse> => {
-    const response = await apiClient.post<DocumentResponse>(`/documents/${documentId}/copy-for-continuation`);
+  copyForContinuation: async (
+    documentId: number,
+    options?: { replaceExisting?: boolean },
+  ): Promise<DocumentResponse> => {
+    const response = await apiClient.post<DocumentResponse>(
+      `/documents/${documentId}/copy-for-continuation`,
+      undefined,
+      { params: options?.replaceExisting ? { replaceExisting: true } : undefined },
+    );
     return response.data;
   },
 

@@ -27,9 +27,14 @@ export const translationWorkApi = {
   /**
    * 번역 시작: 원문에서 복사본 생성 후 해당 문서 ID 반환 (락 없음)
    */
-  startTranslation: async (sourceDocumentId: number): Promise<{ id: number }> => {
+  startTranslation: async (
+    sourceDocumentId: number,
+    options?: { replaceExisting?: boolean },
+  ): Promise<{ id: number }> => {
     const response = await apiClient.post<{ id: number }>(
-      `/documents/${sourceDocumentId}/start-translation`
+      `/documents/${sourceDocumentId}/start-translation`,
+      undefined,
+      { params: options?.replaceExisting ? { replaceExisting: true } : undefined },
     );
     return response.data;
   },

@@ -29,7 +29,7 @@ export const sidebarMenu: MenuItem[] = [
     roles: [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.VOLUNTEER],
     icon: 'FileText',
     children: [
-      { label: '번역 대기 문서', path: '/translations/pending' },
+      { label: '번역 목록', path: '/translations/pending' },
       { label: '내가 작업 중인 문서', path: '/translations/working' },
       { label: '찜한 문서', path: '/translations/favorites' },
     ],
@@ -41,7 +41,6 @@ export const sidebarMenu: MenuItem[] = [
     icon: 'FolderOpen',
     children: [
       { label: '전체 문서', path: '/documents' },
-      { label: '인계 요청 문서', path: '/documents/handovers' },
     ],
   },
   {
