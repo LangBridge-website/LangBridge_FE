@@ -21,9 +21,12 @@ import {
 	Paragraph,
 } from "../utils/paragraphUtils";
 import {
+	clearSelectionFormattingInIframe,
 	extractPersistableHtmlFromIframeDoc,
 	extractPersistableHtmlFromString,
 	prepareHtmlForEditorDisplay,
+	stripHyperlinksFromHtml,
+	stripHyperlinksInDocument,
 } from "../utils/htmlContentUtils";
 import ErrorBoundary from "../components/ErrorBoundary";
 import {
@@ -49,6 +52,7 @@ import {
 } from "lucide-react";
 import "./TranslationWork.css";
 import { useUser } from "../contexts/UserContext";
+import { useSidebar } from "../contexts/SidebarContext";
 import { DocumentChat } from "../components/DocumentChat";
 import { termApi } from "../services/termApi";
 
@@ -175,11 +179,32 @@ export default function TranslationWork() {
 	const { id } = useParams<{ id: string }>();
 	const navigate = useNavigate();
 	const location = useLocation();
-	const fromPath =
-		(location.state as { from?: string } | null)?.from ||
-		"/translations/pending";
+	const locationState = location.state as {
+		from?: string;
+		inheritedHandover?: DocumentResponse["latestHandover"];
+	} | null;
+	const fromPath = locationState?.from || "/translations/pending";
+	const inheritedHandover = locationState?.inheritedHandover;
 	const documentId = id ? Number.parseInt(id, 10) : null;
 	const { user } = useUser();
+	const { isCollapsed: sidebarCollapsed, setIsCollapsed: setSidebarCollapsed } =
+		useSidebar();
+	const prevSidebarCollapsedRef = useRef<boolean | null>(null);
+	const [handoverBannerDismissed, setHandoverBannerDismissed] = useState(false);
+
+	// 번역 작업 화면 진입 시 좌측 사이드바 자동 접힘 (나갈 때 원래 상태 복원)
+	useEffect(() => {
+		prevSidebarCollapsedRef.current = sidebarCollapsed;
+		if (!sidebarCollapsed) {
+			setSidebarCollapsed(true);
+		}
+		return () => {
+			if (prevSidebarCollapsedRef.current === false) {
+				setSidebarCollapsed(false);
+			}
+		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
 
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
@@ -210,9 +235,9 @@ export default function TranslationWork() {
 	// 더보기 메뉴 상태
 	const [showMoreMenu, setShowMoreMenu] = useState(false);
 
-	// 패널 접기/전체화면 상태
+	// 패널 접기/전체화면 상태 — 기본값: AI 초벌 숨김(원문 + 현재 번역문 2분할 집중 모드)
 	const [collapsedPanels, setCollapsedPanels] = useState<Set<string>>(
-		new Set(),
+		() => new Set(["aiDraft"]),
 	);
 	const [fullscreenPanel, setFullscreenPanel] = useState<string | null>(null);
 	const [allPanelsCollapsed, setAllPanelsCollapsed] = useState(false);
@@ -246,6 +271,28 @@ export default function TranslationWork() {
 	const undoStackRef = useRef<string[]>([]);
 	const redoStackRef = useRef<string[]>([]);
 	const currentEditorHtmlRef = useRef<string>("");
+	const baselineCleanHtmlRef = useRef<string>("");
+
+	useEffect(() => {
+		baselineCleanHtmlRef.current = lastSavedHtml
+			? extractPersistableHtmlFromString(stripHyperlinksFromHtml(lastSavedHtml))
+			: "";
+	}, [lastSavedHtml]);
+
+	const hasActualUnsavedChanges = useCallback(() => {
+		if (!baselineCleanHtmlRef.current && !lastSavedHtml) return false;
+		const iframeDoc =
+			myTranslationIframeRef.current?.contentDocument ||
+			myTranslationIframeRef.current?.contentWindow?.document;
+		const currentClean = iframeDoc?.body
+			? extractPersistableHtmlFromIframeDoc(iframeDoc)
+			: extractPersistableHtmlFromString(
+					stripHyperlinksFromHtml(
+						currentEditorHtmlRef.current || savedTranslationHtml,
+					),
+				);
+		return currentClean !== baselineCleanHtmlRef.current;
+	}, [lastSavedHtml, savedTranslationHtml]);
 
 	// 이벤트 핸들러 저장 (제거를 위해)
 	const componentClickHandlersRef = useRef<
@@ -273,8 +320,8 @@ export default function TranslationWork() {
 	// 페이지 나갈 때 저장 확인 및 락 유지
 	useEffect(() => {
 		const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-			// 변경사항이 있을 때만 경고
-			if (savedTranslationHtml && savedTranslationHtml.trim() !== "") {
+			// 실제 미저장 변경사항이 있을 때만 이탈 경고
+			if (hasActualUnsavedChanges()) {
 				e.preventDefault();
 				e.returnValue = ""; // Chrome에서 필요
 				return ""; // 일부 브라우저에서 필요
@@ -282,9 +329,7 @@ export default function TranslationWork() {
 		};
 
 		const handleUnload = async () => {
-			// 페이지를 나갈 때 락은 유지 (다른 사용자가 이어서 작업할 수 있도록)
-			// 락은 "인계 요청" 또는 "번역 완료" 버튼을 눌렀을 때만 해제됨
-			console.log("🚪 페이지를 나갑니다. 락은 유지됩니다.");
+			console.log("🚪 페이지를 나갑니다.");
 		};
 
 		window.addEventListener("beforeunload", handleBeforeUnload);
@@ -294,7 +339,7 @@ export default function TranslationWork() {
 			window.removeEventListener("beforeunload", handleBeforeUnload);
 			window.removeEventListener("unload", handleUnload);
 		};
-	}, [savedTranslationHtml]);
+	}, [hasActualUnsavedChanges]);
 
 	// 초기 데이터 로드
 	useEffect(() => {
@@ -676,22 +721,20 @@ export default function TranslationWork() {
 		const existingStyle = iframeDoc.querySelector("#editor-styles");
 		if (existingStyle) existingStyle.remove();
 
-		// 기존 이벤트 리스너 제거 (새로 추가할 예정)
-		const allElements = iframeDoc.querySelectorAll("*");
-		allElements.forEach((el) => {
-			const clone = el.cloneNode(true);
-			el.parentNode?.replaceChild(clone, el);
+		// 기존 등록된 리스너만 안전하게 제거 (DOM 전체 cloneNode로 <html>/<body> 및 input 리스너 파괴 방지)
+		componentClickHandlersRef.current.forEach((handler, el) => {
+			el.removeEventListener("click", handler, true);
 		});
+		componentClickHandlersRef.current.clear();
+		linkClickHandlersRef.current.forEach((handler, el) => {
+			el.removeEventListener("click", handler, true);
+		});
+		linkClickHandlersRef.current.clear();
 
 		if (editorMode === "text") {
 			// 텍스트 편집 모드
 			console.log("📝 [TranslationWork] 텍스트 편집 모드 활성화");
-
-			// ⭐ 컴포넌트 클릭 핸들러 제거
-			componentClickHandlersRef.current.forEach((handler, el) => {
-				el.removeEventListener("click", handler, true);
-			});
-			componentClickHandlersRef.current.clear();
+			setSelectedElements([]);
 
 			// ⭐ 모든 요소의 검은색 테두리 제거 (computed style 기반)
 			const allElements = iframeDoc.querySelectorAll("*");
@@ -807,43 +850,18 @@ export default function TranslationWork() {
 				"💾 TranslationWork 텍스트 편집 모드 currentEditorHtmlRef 초기화 완료",
 			);
 
-			// ⭐ 링크 클릭 방지 (다른 사이트로 이동 방지)
-			// 기존 링크 클릭 핸들러 제거
-			linkClickHandlersRef.current.forEach((handler, link) => {
-				link.removeEventListener("click", handler, true);
-			});
-			linkClickHandlersRef.current.clear();
+			// ⭐ 편집 화면의 모든 하이퍼링크(<a>) 자동 해제 (텍스트·서식은 유지, 링크 이동/팝업 방지)
+			stripHyperlinksInDocument(iframeDoc);
 
-			// 모든 링크에 클릭 핸들러 추가 (편집 모달 띄우기)
-			const allLinks = iframeDoc.querySelectorAll("a");
-			const handleLinkClick = (e: Event) => {
-				const mouseEvent = e as MouseEvent;
-
-				// Ctrl/Cmd 키를 누른 상태면 기본 동작 허용 (새 탭에서 열기)
-				if (mouseEvent.ctrlKey || mouseEvent.metaKey) {
-					return true;
+			// 혹시 이후 붙여넣기 등으로 링크가 들어와도 클릭 이동을 차단
+			const preventLinkNavigation = (e: Event) => {
+				const target = e.target as HTMLElement | null;
+				if (target?.closest("a")) {
+					e.preventDefault();
 				}
-
-				e.preventDefault();
-				e.stopPropagation();
-				e.stopImmediatePropagation();
-
-				const linkElement = e.currentTarget as HTMLAnchorElement;
-				setEditingLink(linkElement);
-				setLinkUrl(linkElement.href || "");
-				setShowLinkModal(true);
-
-				return false;
 			};
-
-			allLinks.forEach((link) => {
-				const htmlLink = link as HTMLElement;
-				htmlLink.addEventListener("click", handleLinkClick, true);
-				linkClickHandlersRef.current.set(htmlLink, handleLinkClick);
-				// 링크 스타일 변경 (편집 모드임을 표시)
-				htmlLink.style.cursor = "pointer";
-				htmlLink.style.textDecoration = "underline";
-			});
+			iframeDoc.body.addEventListener("click", preventLinkNavigation, true);
+			linkClickHandlersRef.current.set(iframeDoc.body, preventLinkNavigation);
 
 			// 링크 스타일 CSS 추가
 			const linkStyle = iframeDoc.createElement("style");
@@ -851,10 +869,8 @@ export default function TranslationWork() {
 			linkStyle.textContent = `
         a {
           cursor: text !important;
-          pointer-events: auto !important;
-        }
-        a:hover {
-          text-decoration: underline !important;
+          color: inherit !important;
+          text-decoration: none !important;
         }
       `;
 			const existingLinkStyle = iframeDoc.getElementById(
@@ -1062,9 +1078,9 @@ export default function TranslationWork() {
       `;
 			iframeDoc.head.appendChild(style);
 
-			// 클릭 가능한 컴포넌트 표시 (a 태그도 포함)
+			// 클릭 가능한 요소 표시 (텍스트 블록, 이미지, 표, 리스트 등 포함)
 			const componentElements = iframeDoc.querySelectorAll(
-				"div, section, article, header, footer, main, aside, nav, p, h1, h2, h3, h4, h5, h6, a",
+				"div, section, article, header, footer, main, aside, nav, p, h1, h2, h3, h4, h5, h6, a, figure, img, table, ul, ol, li, blockquote, hr",
 			);
 
 			// Cmd+Z / Cmd+Y 지원 (컴포넌트 편집 모드) - 커스텀 Undo Stack 사용
@@ -1851,10 +1867,10 @@ export default function TranslationWork() {
 					(handoverErr as any).message ??
 					(handoverErr as any).response?.statusText ??
 					"서버 오류";
-				alert("인계 요청 실패: " + msg);
+				alert("메모 저장 실패: " + msg);
 				return;
 			}
-			alert("인계가 완료되었습니다.");
+			alert("메모가 저장되었습니다.");
 			navigate(fromPath);
 		} finally {
 			setHandoverSubmitting(false);
@@ -1866,7 +1882,7 @@ export default function TranslationWork() {
 
 		if (
 			!window.confirm(
-				"번역을 완료하시겠습니까? 완료 후 검토 대기 상태로 변경됩니다.",
+				"번역을 완료하고 관리자 검토를 요청하시겠습니까?\n\n• 문서가 검토 대기 상태로 전환되며, 관리자 승인 후 게시됩니다.\n• 검토 요청 이후에는 내용을 수정할 수 없습니다.",
 			)
 		) {
 			return;
@@ -1965,6 +1981,42 @@ export default function TranslationWork() {
 		return statusMap[status] || status;
 	};
 
+	const effectiveHandover = document?.latestHandover ?? inheritedHandover;
+	const isFocusOnlyMode =
+		collapsedPanels.has("original") &&
+		collapsedPanels.has("aiDraft") &&
+		!collapsedPanels.has("myTranslation");
+	const isSplitViewMode =
+		!collapsedPanels.has("original") &&
+		collapsedPanels.has("aiDraft") &&
+		!collapsedPanels.has("myTranslation");
+	const isAiDraftVisible = !collapsedPanels.has("aiDraft");
+
+	const applySplitViewMode = () => {
+		setFullscreenPanel(null);
+		setCollapsedPanels(new Set(["aiDraft"]));
+	};
+
+	const applyFocusOnlyMode = () => {
+		setFullscreenPanel(null);
+		setCollapsedPanels(new Set(["original", "aiDraft"]));
+	};
+
+	const toggleAiDraftPanel = () => {
+		setFullscreenPanel(null);
+		setCollapsedPanels((prev) => {
+			const next = new Set(prev);
+			if (next.has("aiDraft")) {
+				next.delete("aiDraft");
+			} else {
+				next.add("aiDraft");
+			}
+			// 내 번역 패널은 항상 보이도록 유지
+			next.delete("myTranslation");
+			return next;
+		});
+	};
+
 	return (
 		<div
 			style={{
@@ -1987,7 +2039,7 @@ export default function TranslationWork() {
 					{document.adminSessionUser?.name
 						? `${document.adminSessionUser.name} 관리자`
 						: "관리자"}
-					가 이 원문 번역을 진행 중입니다. 임시 저장·번역 완료·인계는 관리자
+					가 이 원문 번역을 진행 중입니다. 임시 저장·번역 완료·메모 작성은 관리자
 					작업이 끝난 뒤 가능합니다.
 				</div>
 			)}
@@ -2005,16 +2057,102 @@ export default function TranslationWork() {
 					가능합니다.
 				</div>
 			)}
+			{/* 이어받은 인계 메모 안내 배너 */}
+			{effectiveHandover && !handoverBannerDismissed && (
+				<div
+					style={{
+						padding: "8px 20px",
+						backgroundColor: "#FFFBEB",
+						borderBottom: "1px solid #FDE68A",
+						display: "flex",
+						alignItems: "center",
+						justifyContent: "space-between",
+						gap: "12px",
+						fontSize: "12px",
+						color: "#92400E",
+					}}
+				>
+					<div
+						style={{
+							display: "flex",
+							alignItems: "center",
+							gap: "8px",
+							minWidth: 0,
+							flex: 1,
+						}}
+					>
+						<span
+							style={{
+								fontWeight: 600,
+								padding: "2px 6px",
+								borderRadius: "4px",
+								backgroundColor: "#FEF3C7",
+								border: "1px solid #F59E0B",
+								flexShrink: 0,
+							}}
+						>
+							이전 작업자 메모
+						</span>
+						<span
+							style={{
+								overflow: "hidden",
+								textOverflow: "ellipsis",
+								whiteSpace: "nowrap",
+							}}
+							title={effectiveHandover.memo}
+						>
+							{effectiveHandover.handedOverBy?.name
+								? `[${effectiveHandover.handedOverBy.name}] `
+								: ""}
+							{effectiveHandover.memo}
+						</span>
+					</div>
+					<div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+						<button
+							type="button"
+							onClick={() => setShowHandoverInfoModal(true)}
+							style={{
+								padding: "3px 8px",
+								fontSize: "11px",
+								fontWeight: 600,
+								borderRadius: "4px",
+								border: "1px solid #D97706",
+								backgroundColor: "#FFFFFF",
+								color: "#B45309",
+								cursor: "pointer",
+							}}
+						>
+							자세히 보기
+						</button>
+						<button
+							type="button"
+							onClick={() => setHandoverBannerDismissed(true)}
+							aria-label="메모 배너 닫기"
+							style={{
+								padding: "2px 6px",
+								fontSize: "12px",
+								border: "none",
+								background: "transparent",
+								color: "#92400E",
+								cursor: "pointer",
+							}}
+						>
+							✕
+						</button>
+					</div>
+				</div>
+			)}
 			{/* 상단 고정 바 */}
 			<div
 				style={{
-					padding: "12px 24px",
+					padding: "10px 20px",
 					backgroundColor: colors.surface,
 					borderBottom: `1px solid ${colors.border}`,
 					display: "flex",
 					justifyContent: "space-between",
 					alignItems: "center",
-					gap: "16px",
+					gap: "12px",
+					flexWrap: "wrap",
 				}}
 			>
 				{/* 왼쪽: 뒤로가기 + 문서 정보 */}
@@ -2022,50 +2160,61 @@ export default function TranslationWork() {
 					style={{
 						display: "flex",
 						alignItems: "center",
-						gap: "16px",
-						flex: 1,
+						gap: "12px",
+						flex: "1 1 220px",
+						minWidth: 0,
 					}}
 				>
 					<Button
 						variant="secondary"
 						onClick={() => {
-							const hasUnsavedChanges = savedTranslationHtml !== lastSavedHtml;
-							if (hasUnsavedChanges) {
+							if (hasActualUnsavedChanges()) {
 								const confirmed = window.confirm(
-									"저장하지 않으면 변경사항이 사라집니다. 나가시겠습니까?",
+									"저장하지 않은 변경사항이 있습니다. 저장하지 않고 나가시겠습니까?",
 								);
 								if (!confirmed) return;
 							}
 							navigate(fromPath);
 						}}
-						style={{ fontSize: "12px", padding: "6px 12px" }}
+						style={{ fontSize: "12px", padding: "6px 10px", flexShrink: 0 }}
 					>
-						← 뒤로가기
+						← 목록
 					</Button>
 
 					{document && (
 						<div
-							style={{ display: "flex", flexDirection: "column", gap: "2px" }}
+							style={{
+								display: "flex",
+								flexDirection: "column",
+								gap: "2px",
+								minWidth: 0,
+								flex: 1,
+							}}
 						>
 							<div
-								style={{ fontSize: "14px", fontWeight: 600, color: "#000000" }}
+								style={{
+									fontSize: "14px",
+									fontWeight: 600,
+									color: "#111827",
+									overflow: "hidden",
+									textOverflow: "ellipsis",
+									whiteSpace: "nowrap",
+								}}
+								title={document.title}
 							>
 								{document.title}
 							</div>
 							<div
-								style={{ display: "flex", gap: "12px", alignItems: "center" }}
+								style={{ display: "flex", gap: "10px", alignItems: "center" }}
 							>
 								<span style={{ fontSize: "11px", color: colors.secondaryText }}>
-									{document.categoryId
-										? `카테고리 ${document.categoryId}`
-										: "미분류"}{" "}
-									· {getStatusText(document.status)}
+									{getStatusText(document.status)}
 								</span>
 								{lockStatus?.lockedBy && (
 									<span
 										style={{ fontSize: "11px", color: colors.secondaryText }}
 									>
-										작업자: {lockStatus.lockedBy.name}
+										· 작업자: {lockStatus.lockedBy.name}
 									</span>
 								)}
 							</div>
@@ -2073,142 +2222,143 @@ export default function TranslationWork() {
 					)}
 				</div>
 
-				{/* 인계 메모 확인 버튼 (인계 정보가 있을 때만) */}
-				{document?.latestHandover && (
-					<Button
-						variant="secondary"
-						onClick={() => setShowHandoverInfoModal(true)}
-						style={{
-							fontSize: "12px",
-							padding: "6px 14px",
-							color: "#FF6B00",
-							borderColor: "#FF6B00",
-							whiteSpace: "nowrap",
-						}}
-					>
-						📋 인계 메모 확인
-					</Button>
-				)}
-
-				{/* 중앙: 문서 보기 옵션 (체크박스로 각 버전 표시/숨김) */}
+				{/* 중앙: 번역 집중 뷰 모드 전환 바 */}
 				<div
 					style={{
 						display: "flex",
 						alignItems: "center",
-						gap: "24px",
-						padding: "6px 16px",
-						backgroundColor: "#F8F9FA",
-						borderRadius: "6px",
-						border: "1px solid #D3D3D3",
+						gap: "6px",
+						padding: "4px",
+						backgroundColor: "#F3F4F6",
+						borderRadius: "8px",
+						border: `1px solid ${colors.border}`,
+						flexShrink: 0,
 					}}
 				>
-					<span
+					<button
+						type="button"
+						onClick={applySplitViewMode}
+						title="원문과 현재 번역문을 나란히 보며 작업합니다"
 						style={{
+							padding: "5px 10px",
 							fontSize: "12px",
-							fontWeight: 600,
-							color: colors.primaryText,
-						}}
-					>
-						문서 보기:
-					</span>
-					<label
-						style={{
-							display: "flex",
-							alignItems: "center",
-							gap: "8px",
-							fontSize: "13px",
+							fontWeight: isSplitViewMode ? 600 : 500,
+							borderRadius: "6px",
+							border: "none",
 							cursor: "pointer",
-							fontWeight: 500,
-							color: "#7a4b00",
+							backgroundColor: isSplitViewMode ? "#1F2937" : "transparent",
+							color: isSplitViewMode ? "#FFFFFF" : "#374151",
+							whiteSpace: "nowrap",
 						}}
 					>
-						<input
-							type="checkbox"
-							checked={showOriginalGlossary}
-							onChange={(e) => setShowOriginalGlossary(e.target.checked)}
-							style={{ cursor: "pointer", width: "16px", height: "16px" }}
-						/>
-						<span>Version 0 용어집 적용 구간 보기</span>
-					</label>
-					<label
+						원문 + 번역
+					</button>
+					<button
+						type="button"
+						onClick={applyFocusOnlyMode}
+						title="현재 번역문만 화면 가득 보고 집중해서 다듬습니다"
 						style={{
-							display: "flex",
-							alignItems: "center",
-							gap: "8px",
-							fontSize: "13px",
+							padding: "5px 10px",
+							fontSize: "12px",
+							fontWeight: isFocusOnlyMode ? 600 : 500,
+							borderRadius: "6px",
+							border: "none",
 							cursor: "pointer",
-							fontWeight: 500,
+							backgroundColor: isFocusOnlyMode ? "#1F2937" : "transparent",
+							color: isFocusOnlyMode ? "#FFFFFF" : "#374151",
+							whiteSpace: "nowrap",
 						}}
 					>
-						<input
-							type="checkbox"
-							checked={!collapsedPanels.has("original")}
-							onChange={() => togglePanel("original")}
+						번역 집중
+					</button>
+					<div
+						style={{
+							width: "1px",
+							height: "18px",
+							backgroundColor: "#D1D5DB",
+							margin: "0 2px",
+						}}
+					/>
+					<button
+						type="button"
+						onClick={toggleAiDraftPanel}
+						title="필요할 때만 AI 초벌 번역 패널을 열어 비교합니다"
+						style={{
+							padding: "5px 10px",
+							fontSize: "12px",
+							fontWeight: isAiDraftVisible ? 600 : 500,
+							borderRadius: "6px",
+							border: isAiDraftVisible
+								? "1px solid #2563EB"
+								: "1px solid transparent",
+							cursor: "pointer",
+							backgroundColor: isAiDraftVisible ? "#EFF6FF" : "transparent",
+							color: isAiDraftVisible ? "#1D4ED8" : "#4B5563",
+							whiteSpace: "nowrap",
+						}}
+					>
+						AI 초벌 참고
+					</button>
+					{!collapsedPanels.has("original") && (
+						<button
+							type="button"
+							onClick={() => setShowOriginalGlossary((prev) => !prev)}
+							title="원문에서 용어집에 등록된 단어를 강조 표시합니다"
 							style={{
+								padding: "5px 10px",
+								fontSize: "12px",
+								fontWeight: showOriginalGlossary ? 600 : 500,
+								borderRadius: "6px",
+								border: showOriginalGlossary
+									? "1px solid #D97706"
+									: "1px solid transparent",
 								cursor: "pointer",
-								width: "16px",
-								height: "16px",
+								backgroundColor: showOriginalGlossary
+									? "#FFFBEB"
+									: "transparent",
+								color: showOriginalGlossary ? "#B45309" : "#4B5563",
+								whiteSpace: "nowrap",
 							}}
-						/>
-						<span style={{ color: "#000000" }}>원문 (Version 0)</span>
-					</label>
-					<label
-						style={{
-							display: "flex",
-							alignItems: "center",
-							gap: "8px",
-							fontSize: "13px",
-							cursor: "pointer",
-							fontWeight: 500,
-						}}
-					>
-						<input
-							type="checkbox"
-							checked={!collapsedPanels.has("aiDraft")}
-							onChange={() => togglePanel("aiDraft")}
-							style={{
-								cursor: "pointer",
-								width: "16px",
-								height: "16px",
-							}}
-						/>
-						<span style={{ color: "#000000" }}>AI 초벌 번역 (Version 1)</span>
-					</label>
-					<label
-						style={{
-							display: "flex",
-							alignItems: "center",
-							gap: "8px",
-							fontSize: "13px",
-							cursor: "pointer",
-							fontWeight: 500,
-						}}
-					>
-						<input
-							type="checkbox"
-							checked={!collapsedPanels.has("myTranslation")}
-							onChange={() => togglePanel("myTranslation")}
-							style={{
-								cursor: "pointer",
-								width: "16px",
-								height: "16px",
-							}}
-						/>
-						<span style={{ color: "#000000" }}>내 번역 (작업 중)</span>
-					</label>
+						>
+							용어집 표시
+						</button>
+					)}
 				</div>
 
-				{/* 오른쪽: 채팅 토글 + 저장/완료 버튼 */}
-				<div style={{ display: "flex", gap: "8px" }}>
+				{/* 오른쪽: 보조 기능 + 저장/완료 버튼 */}
+				<div
+					style={{
+						display: "flex",
+						gap: "6px",
+						alignItems: "center",
+						flexShrink: 0,
+					}}
+				>
+					{effectiveHandover && handoverBannerDismissed && (
+						<Button
+							variant="secondary"
+							onClick={() => setShowHandoverInfoModal(true)}
+							style={{
+								fontSize: "12px",
+								padding: "6px 10px",
+								color: "#B45309",
+								borderColor: "#F59E0B",
+								whiteSpace: "nowrap",
+							}}
+						>
+							메모 확인
+						</Button>
+					)}
 					{/* 소통 채팅 토글 */}
 					<button
+						type="button"
 						onClick={() => setShowChat((prev) => !prev)}
 						title="소통 채팅"
 						style={{
 							display: "flex",
 							alignItems: "center",
-							gap: "5px",
-							padding: "6px 12px",
+							gap: "4px",
+							padding: "6px 10px",
 							fontSize: "12px",
 							fontWeight: 500,
 							border: `1px solid ${showChat ? "#3B82F6" : "#D1D5DB"}`,
@@ -2264,40 +2414,42 @@ export default function TranslationWork() {
 								alert("⚠️ 저장에 실패했습니다.");
 							}
 						}}
-						style={{ fontSize: "12px" }}
+						style={{ fontSize: "12px", padding: "6px 12px" }}
 					>
-						💾 저장하기
+						저장
 					</Button>
 					<Button
 						variant={translationLocked ? "disabled" : "secondary"}
 						onClick={() => {
 							if (!translationLocked) handleHandover();
 						}}
-						style={{ fontSize: "12px" }}
+						title="다음에 이어받을 봉사자를 위해 남은 작업과 주의 용어 메모를 남깁니다"
+						style={{ fontSize: "12px", padding: "6px 10px" }}
 					>
-						인계 요청
+						메모 남기기
 					</Button>
 					<Button
 						variant={translationLocked ? "disabled" : "primary"}
 						onClick={() => {
 							if (!translationLocked) handleComplete();
 						}}
-						style={{ fontSize: "12px" }}
+						title="번역을 마치고 관리자 검토를 요청합니다 (요청 후 수정 불가)"
+						style={{ fontSize: "12px", padding: "6px 12px" }}
 					>
-						번역 완료
+						검토 요청 (완료)
 					</Button>
 				</div>
 			</div>
 
-			{/* 3단 레이아웃 + 채팅 사이드바 */}
+			{/* 번역 집중 워크스페이스 + 채팅 사이드바 */}
 			<div style={{ display: "flex", height: "100%", overflow: "hidden" }}>
 				{/* 문서 패널 영역 */}
 				<div
 					style={{
 						flex: 1,
 						display: "flex",
-						gap: "4px",
-						padding: "4px",
+						gap: "6px",
+						padding: "6px",
 						overflow: "hidden",
 					}}
 				>
@@ -2311,14 +2463,14 @@ export default function TranslationWork() {
 						},
 						{
 							id: "aiDraft",
-							title: "AI 초벌 번역",
+							title: "AI 초벌 (참고)",
 							ref: aiDraftIframeRef,
 							editable: false,
 							html: aiDraftHtml,
 						},
 						{
 							id: "myTranslation",
-							title: "내 번역",
+							title: "현재 번역문 (편집 중)",
 							ref: myTranslationIframeRef,
 							editable: true,
 							html: savedTranslationHtml,
@@ -2336,19 +2488,30 @@ export default function TranslationWork() {
 
 						if (isHidden) return null;
 
+						// 2분할(원문 + 현재 번역문)일 때는 편집 영역에 55% 폭 배정
+						const isTwoPanelFocus =
+							visiblePanels.length === 2 &&
+							visiblePanels.includes("original") &&
+							visiblePanels.includes("myTranslation");
+						const panelFlex = isCollapsed
+							? "0 0 0"
+							: isFullscreen
+								? "1"
+								: isTwoPanelFocus
+									? panel.id === "myTranslation"
+										? "55 1 0%"
+										: "45 1 0%"
+									: `1 1 ${100 / visiblePanels.length}%`;
+
 						return (
 							<div
 								key={panel.id}
 								style={{
-									flex: isCollapsed
-										? "0 0 0"
-										: isFullscreen
-											? "1"
-											: `1 1 ${100 / visiblePanels.length}%`,
+									flex: panelFlex,
 									display: isCollapsed ? "none" : "flex",
 									flexDirection: "column",
 									transition: "flex 0.2s ease",
-									minWidth: isCollapsed ? "0" : "200px",
+									minWidth: isCollapsed ? "0" : "240px",
 								}}
 							>
 								{/* 패널 헤더 */}
@@ -2474,9 +2637,10 @@ export default function TranslationWork() {
 																	: "secondary"
 															}
 															onClick={() => setEditorMode("component")}
+															title="불필요한 이미지·광고 박스 등 요소를 클릭해서 삭제하는 모드입니다"
 															style={{ fontSize: "11px", padding: "4px 8px" }}
 														>
-															컴포넌트 편집
+															요소 삭제 모드
 														</Button>
 
 														{/* Rich Text 기능 (텍스트 모드일 때만) */}
@@ -2588,26 +2752,11 @@ export default function TranslationWork() {
 																			myTranslationIframeRef.current
 																				?.contentDocument;
 																		if (!iframeDoc) return;
-																		iframeDoc.execCommand(
-																			"removeFormat",
-																			false,
-																		);
-																		// removeFormat이 border-style:solid 만 남기는 문제 수정
-																		setTimeout(() => {
-																			iframeDoc
-																				.querySelectorAll("*")
-																				.forEach((el) => {
-																					const htmlEl = el as HTMLElement;
-																					if (
-																						htmlEl.style &&
-																						htmlEl.style.borderStyle ===
-																							"solid" &&
-																						!htmlEl.style.borderWidth
-																					) {
-																						htmlEl.style.borderWidth = "0";
-																					}
-																				});
-																		}, 0);
+																		clearSelectionFormattingInIframe(iframeDoc);
+																		if (iframeDoc.documentElement) {
+																			currentEditorHtmlRef.current =
+																				iframeDoc.documentElement.outerHTML;
+																		}
 																	}}
 																	style={{
 																		padding: "4px 8px",
@@ -2619,7 +2768,7 @@ export default function TranslationWork() {
 																		color: "#000000",
 																		cursor: "pointer",
 																	}}
-																	title="서식 지우기 (선택 영역)"
+																	title="서식 지우기 (볼드·글자 크기·색상·제목 스타일을 기본 본문으로 초기화)"
 																>
 																	서식 지우기
 																</button>
@@ -3703,16 +3852,18 @@ export default function TranslationWork() {
 																		</div>
 																	)}
 																</div>
-																<div
-																	style={{
-																		width: "1px",
-																		height: "20px",
-																		backgroundColor: "#C0C0C0",
-																		margin: "0 4px",
-																	}}
-																/>
-																<button
-																	onClick={() => {
+															</>
+														)}
+														<div
+															style={{
+																width: "1px",
+																height: "20px",
+																backgroundColor: "#C0C0C0",
+																margin: "0 4px",
+															}}
+														/>
+														<button
+															onClick={() => {
 																		if (!myTranslationIframeRef.current) return;
 																		const iframeDoc =
 																			myTranslationIframeRef.current
@@ -3858,10 +4009,8 @@ export default function TranslationWork() {
 																>
 																	<Redo2 size={16} color="#000000" />
 																</button>
-															</>
-														)}
 
-														{/* 컴포넌트 편집 모드 */}
+														{/* 요소 삭제 모드 */}
 														{editorMode === "component" &&
 															selectedElements.length > 0 && (
 																<>
@@ -3918,9 +4067,24 @@ export default function TranslationWork() {
 																					.contentDocument;
 																			if (!iframeDoc) return;
 
-																			// Undo Stack에 현재 상태 저장
+																			const savedScrollY =
+																				myTranslationIframeRef.current
+																					?.contentWindow?.scrollY ?? 0;
+
+																			// 삭제 직전의 실제 최신 DOM 스냅샷을 Undo Stack에 저장 (선택 테두리 제거 후 저장)
+																			selectedElements.forEach((el) => {
+																				el.classList.remove(
+																					"component-selected",
+																				);
+																				el.style.outline = "";
+																				el.style.boxShadow = "";
+																				el.style.backgroundColor = "";
+																				el.style.outlineOffset = "";
+																			});
+																			const snapshotBeforeDelete =
+																				iframeDoc.documentElement.outerHTML;
 																			undoStackRef.current.push(
-																				currentEditorHtmlRef.current,
+																				snapshotBeforeDelete,
 																			);
 																			redoStackRef.current = [];
 
@@ -3942,27 +4106,31 @@ export default function TranslationWork() {
 																				"개",
 																			);
 
-																			// ⭐ 삭제 후 iframe에 포커스를 주어 키보드 단축키가 바로 작동하도록 함
+																			// ⭐ 삭제 후 스크롤 위치 복원 및 iframe 포커스 유지
 																			setTimeout(() => {
-																				// body에 tabIndex 설정하여 포커스 가능하게 만들기
-																				if (iframeDoc.body) {
-																					iframeDoc.body.setAttribute(
+																				const newIframeDoc =
+																					myTranslationIframeRef.current
+																						?.contentDocument ||
+																					myTranslationIframeRef.current
+																						?.contentWindow?.document;
+																				if (newIframeDoc?.body) {
+																					newIframeDoc.body.setAttribute(
 																						"tabindex",
 																						"-1",
 																					);
-																					iframeDoc.body.focus();
+																					newIframeDoc.body.focus();
 																				}
 																				if (
 																					myTranslationIframeRef.current
 																						?.contentWindow
 																				) {
+																					myTranslationIframeRef.current.contentWindow.scrollTo(
+																						0,
+																						savedScrollY,
+																					);
 																					myTranslationIframeRef.current.contentWindow.focus();
 																				}
-																				myTranslationIframeRef.current?.focus();
-																				console.log(
-																					"🎯 TranslationWork iframe에 포커스 설정",
-																				);
-																			}, 100);
+																			}, 120);
 																		}}
 																		style={{
 																			fontSize: "11px",
@@ -3975,10 +4143,48 @@ export default function TranslationWork() {
 															)}
 													</div>
 												</div>
+												{editorMode === "component" && (
+													<div
+														style={{
+															padding: "6px 12px",
+															backgroundColor: "#EFF6FF",
+															borderBottom: "1px solid #BFDBFE",
+															display: "flex",
+															alignItems: "center",
+															justifyContent: "space-between",
+															gap: "8px",
+															fontSize: "12px",
+															color: "#1E40AF",
+														}}
+													>
+														<span>
+															<strong>요소 삭제 모드</strong>입니다. 불필요한 박스·이미지를 클릭해 삭제할 수 있으며, 글자를 수정하려면 <strong>텍스트 편집</strong>으로 돌아가세요.
+														</span>
+														<button
+															type="button"
+															onClick={() => setEditorMode("text")}
+															style={{
+																padding: "3px 8px",
+																fontSize: "11px",
+																fontWeight: 600,
+																borderRadius: "4px",
+																border: "1px solid #3B82F6",
+																backgroundColor: "#FFFFFF",
+																color: "#1D4ED8",
+																cursor: "pointer",
+																flexShrink: 0,
+															}}
+														>
+															텍스트 편집으로 돌아가기
+														</button>
+													</div>
+												)}
 												{/* iframe 에디터 */}
 												<iframe
 													ref={myTranslationIframeRef}
-													srcDoc={prepareHtmlForEditorDisplay(savedTranslationHtml)}
+													srcDoc={stripHyperlinksFromHtml(
+														prepareHtmlForEditorDisplay(savedTranslationHtml),
+													)}
 													style={{
 														flex: 1,
 														width: "100%",
@@ -4090,9 +4296,9 @@ export default function TranslationWork() {
 
 			{/* 인계 메모 확인 모달 */}
 			{showHandoverInfoModal &&
-				document?.latestHandover &&
+				effectiveHandover &&
 				(() => {
-					const h = document.latestHandover!;
+					const h = effectiveHandover;
 					return (
 						<div
 							style={{
@@ -4130,7 +4336,7 @@ export default function TranslationWork() {
 										color: "#000000",
 									}}
 								>
-									📋 이전 번역자 인계 메모
+									메모 확인
 								</h3>
 								<div
 									style={{
@@ -4150,7 +4356,7 @@ export default function TranslationWork() {
 													marginBottom: "4px",
 												}}
 											>
-												인계자
+												작성자
 											</span>
 											<span style={{ fontSize: "13px", color: "#000000" }}>
 												{h.handedOverBy.name}
@@ -4167,7 +4373,7 @@ export default function TranslationWork() {
 													marginBottom: "4px",
 												}}
 											>
-												인계 시각
+												작성 시각
 											</span>
 											<span style={{ fontSize: "13px", color: "#000000" }}>
 												{new Date(h.handedOverAt).toLocaleString("ko-KR")}
@@ -4278,7 +4484,7 @@ export default function TranslationWork() {
 								marginBottom: "16px",
 							}}
 						>
-							인계 요청
+							메모 남기기
 						</h3>
 
 						<div style={{ marginBottom: "16px" }}>
@@ -4361,7 +4567,7 @@ export default function TranslationWork() {
 								disabled={handoverSubmitting}
 								style={{ fontSize: "12px" }}
 							>
-								{handoverSubmitting ? "처리 중..." : "인계 요청"}
+								{handoverSubmitting ? "저장 중..." : "메모 남기기"}
 							</Button>
 						</div>
 					</div>
