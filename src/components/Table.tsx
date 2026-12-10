@@ -42,6 +42,8 @@ interface TableProps<T> {
   headerPadding?: string;
   /** 데이터 행 패딩. 지정 시 compact 기본값 무시 */
   rowPadding?: string;
+  /** true면 테이블을 컨테이너 100% 폭에 고정해 1fr(제목) 컬럼이 줄어들고 액션 버튼이 화면 밖으로 밀리지 않게 함 */
+  fitWidth?: boolean;
 }
 
 export function Table<T extends { id: number | string }>({
@@ -59,6 +61,7 @@ export function Table<T extends { id: number | string }>({
   columnGap: columnGapProp,
   headerPadding: headerPaddingProp,
   rowPadding: rowPaddingProp,
+  fitWidth = false,
 }: TableProps<T>) {
   const gridTemplateColumns = columns.map((col) => col.width || '1fr').join(' ');
   const cellGap =
@@ -119,9 +122,9 @@ export function Table<T extends { id: number | string }>({
         ) : (
         <div
           style={{
-            display: 'inline-block',
+            display: fitWidth ? 'block' : 'inline-block',
             minWidth: '100%',
-            width: 'max-content',
+            width: fitWidth ? '100%' : 'max-content',
             verticalAlign: 'top',
             boxSizing: 'border-box',
           }}

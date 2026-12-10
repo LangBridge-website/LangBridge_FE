@@ -9,6 +9,8 @@ interface ButtonProps {
   className?: string;
   type?: 'button' | 'submit' | 'reset';
   style?: React.CSSProperties;
+  disabled?: boolean;
+  title?: string;
 }
 
 export const Button: React.FC<ButtonProps> = ({
@@ -18,6 +20,8 @@ export const Button: React.FC<ButtonProps> = ({
   className = '',
   type = 'button',
   style,
+  disabled = false,
+  title,
 }) => {
   const getButtonStyles = () => {
     switch (variant) {
@@ -54,24 +58,25 @@ export const Button: React.FC<ButtonProps> = ({
 
   const styles = getButtonStyles();
 
+  const isDisabled = disabled || variant === 'disabled';
+
   const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
-    if (variant !== 'disabled' && onClick) {
+    if (!isDisabled && onClick) {
       onClick(e);
     }
   };
-
-  const isDisabled = variant === 'disabled';
 
   return (
     <button
       type={type}
       onClick={handleClick}
+      title={title}
       className={`rounded-lg transition-all duration-150 ${className}`}
       style={{
-        background: styles.background,
-        color: styles.color,
-        border: styles.border,
-        cursor: styles.cursor,
+        background: isDisabled ? '#DCDCDC' : styles.background,
+        color: isDisabled ? '#A9A9A9' : styles.color,
+        border: isDisabled ? 'none' : styles.border,
+        cursor: isDisabled ? 'not-allowed' : styles.cursor,
         padding: '8px 16px',
         fontSize: '13px',
         fontFamily: 'system-ui, Pretendard, sans-serif',
