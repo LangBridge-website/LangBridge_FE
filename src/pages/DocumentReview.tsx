@@ -18,8 +18,10 @@ import {
 	Paragraph,
 } from "../utils/paragraphUtils";
 import {
+	clearSelectionFormattingInIframe,
 	extractPersistableHtmlFromIframeDoc,
 	prepareHtmlForEditorDisplay,
+	stripHyperlinksInDocument,
 } from "../utils/htmlContentUtils";
 import ErrorBoundary from "../components/ErrorBoundary";
 import {
@@ -502,39 +504,24 @@ export default function DocumentReview() {
 				}
 				iframeDoc.head.appendChild(textEditStyle);
 
-				// 링크 클릭 핸들러 (편집 모달)
+				// 모든 하이퍼링크(<a>) 자동 해제 (텍스트·서식은 유지, 링크 팝업·이동 방지)
 				linkClickHandlersRef.current.forEach((handler, link) => {
 					link.removeEventListener("click", handler, true);
 				});
 				linkClickHandlersRef.current.clear();
 
-				const allLinks = iframeDoc.querySelectorAll("a");
-				const handleLinkClick = (e: Event) => {
-					const mouseEvent = e as MouseEvent;
+				stripHyperlinksInDocument(iframeDoc);
 
-					if (mouseEvent.ctrlKey || mouseEvent.metaKey) {
-						return true;
+				const preventLinkNavigation = (e: Event) => {
+					const target = e.target as HTMLElement | null;
+					if (target?.closest("a")) {
+						e.preventDefault();
 					}
-
-					e.preventDefault();
-					e.stopPropagation();
-					e.stopImmediatePropagation();
-
-					const linkElement = e.currentTarget as HTMLAnchorElement;
-					setEditingLink(linkElement);
-					setLinkUrl(linkElement.href || "");
-					setShowLinkModal(true);
-
-					return false;
 				};
-
-				allLinks.forEach((link) => {
-					const htmlLink = link as HTMLElement;
-					htmlLink.addEventListener("click", handleLinkClick, true);
-					linkClickHandlersRef.current.set(htmlLink, handleLinkClick);
-					htmlLink.style.cursor = "pointer";
-					htmlLink.style.textDecoration = "underline";
-				});
+				if (iframeDoc.body) {
+					iframeDoc.body.addEventListener("click", preventLinkNavigation, true);
+					linkClickHandlersRef.current.set(iframeDoc.body, preventLinkNavigation);
+				}
 
 				// 링크 스타일 CSS
 				const linkStyle = iframeDoc.createElement("style");
@@ -542,10 +529,8 @@ export default function DocumentReview() {
 				linkStyle.textContent = `
           a {
             cursor: text !important;
-            pointer-events: auto !important;
-          }
-          a:hover {
-            text-decoration: underline !important;
+            color: inherit !important;
+            text-decoration: none !important;
           }
         `;
 				const existingLinkStyle = iframeDoc.getElementById(
@@ -696,9 +681,9 @@ export default function DocumentReview() {
         `;
 				iframeDoc.head.appendChild(style);
 
-				// 클릭 가능한 컴포넌트 표시
+				// 클릭 가능한 요소 표시 (텍스트 블록, 이미지, 표, 리스트 등 포함)
 				const componentElements = iframeDoc.querySelectorAll(
-					"div, section, article, header, footer, main, aside, nav, p, h1, h2, h3, h4, h5, h6, a",
+					"div, section, article, header, footer, main, aside, nav, p, h1, h2, h3, h4, h5, h6, a, figure, img, table, ul, ol, li, blockquote, hr",
 				);
 
 				// 키보드 단축키 (컴포넌트 모드 Undo/Redo)
@@ -1646,7 +1631,21 @@ export default function DocumentReview() {
 													variant={
 														editorMode === "text" ? "primary" : "secondary"
 													}
-													onClick={() => setEditorMode("text")}
+													onClick={() => {
+														if (editorMode === "text") return;
+														const iframeDoc =
+															translationIframeRef.current?.contentDocument ||
+															translationIframeRef.current?.contentWindow
+																?.document;
+														if (iframeDoc?.documentElement) {
+															const latestHtml =
+																iframeDoc.documentElement.outerHTML;
+															currentEditorHtmlRef.current = latestHtml;
+															setTranslationHtml(latestHtml);
+														}
+														setSelectedElements([]);
+														setEditorMode("text");
+													}}
 													style={{ fontSize: "11px", padding: "4px 8px" }}
 												>
 													텍스트 편집
@@ -1655,10 +1654,25 @@ export default function DocumentReview() {
 													variant={
 														editorMode === "component" ? "primary" : "secondary"
 													}
-													onClick={() => setEditorMode("component")}
+													onClick={() => {
+														if (editorMode === "component") return;
+														const iframeDoc =
+															translationIframeRef.current?.contentDocument ||
+															translationIframeRef.current?.contentWindow
+																?.document;
+														if (iframeDoc?.documentElement) {
+															const latestHtml =
+																iframeDoc.documentElement.outerHTML;
+															currentEditorHtmlRef.current = latestHtml;
+															setTranslationHtml(latestHtml);
+														}
+														setSelectedElements([]);
+														setEditorMode("component");
+													}}
+													title="불필요한 이미지·광고 박스 등 요소를 클릭해서 삭제하는 모드입니다"
 													style={{ fontSize: "11px", padding: "4px 8px" }}
 												>
-													컴포넌트 편집
+													요소 삭제 모드
 												</Button>
 
 												{/* Rich Text 기능 (텍스트 모드일 때만) */}
@@ -1752,6 +1766,31 @@ export default function DocumentReview() {
 															title="굵게 (Ctrl+B)"
 														>
 															B
+														</button>
+														<button
+															onClick={() => {
+																const iframeDoc =
+																	translationIframeRef.current?.contentDocument;
+																if (!iframeDoc) return;
+																clearSelectionFormattingInIframe(iframeDoc);
+																if (iframeDoc.documentElement) {
+																	currentEditorHtmlRef.current =
+																		iframeDoc.documentElement.outerHTML;
+																}
+															}}
+															style={{
+																padding: "4px 8px",
+																fontSize: "11px",
+																fontWeight: 600,
+																border: "1px solid #A9A9A9",
+																borderRadius: "3px",
+																backgroundColor: "#FFFFFF",
+																color: "#000000",
+																cursor: "pointer",
+															}}
+															title="서식 지우기 (볼드·글자 크기·색상·제목 스타일 초기화)"
+														>
+															서식 지우기
 														</button>
 														<button
 															onClick={() => {
@@ -2663,99 +2702,119 @@ export default function DocumentReview() {
 													</>
 												)}
 
-												{/* 컴포넌트 편집 모드 */}
+												{/* 요소 삭제 모드: 실행 취소 / 다시 실행은 선택 개수와 무관하게 항상 표시 */}
+												{editorMode === "component" && (
+													<>
+														<div
+															style={{
+																width: "1px",
+																height: "20px",
+																backgroundColor: "#C0C0C0",
+																margin: "0 4px",
+															}}
+														/>
+
+														{/* 실행 취소/다시 실행 버튼 */}
+														<button
+															onClick={() => {
+																const iframeDoc =
+																	translationIframeRef.current?.contentDocument;
+																if (!iframeDoc) return;
+
+																if (undoStackRef.current.length > 0) {
+																	const savedScrollY =
+																		translationIframeRef.current?.contentWindow
+																			?.scrollY ?? 0;
+																	redoStackRef.current.push(
+																		currentEditorHtmlRef.current,
+																	);
+																	const previousHtml =
+																		undoStackRef.current.pop()!;
+																	currentEditorHtmlRef.current = previousHtml;
+
+																	iframeDoc.open();
+																	iframeDoc.write(previousHtml);
+																	iframeDoc.close();
+
+																	setTranslationHtml(previousHtml);
+																	setSelectedElements([]);
+																	setTimeout(() => {
+																		translationIframeRef.current?.contentWindow?.scrollTo(
+																			0,
+																			savedScrollY,
+																		);
+																	}, 100);
+																}
+															}}
+															style={{
+																padding: "4px 8px",
+																fontSize: "11px",
+																border: "1px solid #A9A9A9",
+																borderRadius: "3px",
+																backgroundColor: "#FFFFFF",
+																color: "#000000",
+																cursor: "pointer",
+																display: "flex",
+																alignItems: "center",
+																justifyContent: "center",
+															}}
+															title="실행 취소 (Ctrl/Cmd+Z)"
+														>
+															<Undo2 size={16} color="#000000" />
+														</button>
+														<button
+															onClick={() => {
+																const iframeDoc =
+																	translationIframeRef.current?.contentDocument;
+																if (!iframeDoc) return;
+
+																if (redoStackRef.current.length > 0) {
+																	const savedScrollY =
+																		translationIframeRef.current?.contentWindow
+																			?.scrollY ?? 0;
+																	undoStackRef.current.push(
+																		currentEditorHtmlRef.current,
+																	);
+																	const nextHtml = redoStackRef.current.pop()!;
+																	currentEditorHtmlRef.current = nextHtml;
+
+																	iframeDoc.open();
+																	iframeDoc.write(nextHtml);
+																	iframeDoc.close();
+
+																	setTranslationHtml(nextHtml);
+																	setSelectedElements([]);
+																	setTimeout(() => {
+																		translationIframeRef.current?.contentWindow?.scrollTo(
+																			0,
+																			savedScrollY,
+																		);
+																	}, 100);
+																}
+															}}
+															style={{
+																padding: "4px 8px",
+																fontSize: "11px",
+																border: "1px solid #A9A9A9",
+																borderRadius: "3px",
+																backgroundColor: "#FFFFFF",
+																color: "#000000",
+																cursor: "pointer",
+																display: "flex",
+																alignItems: "center",
+																justifyContent: "center",
+															}}
+															title="다시 실행 (Ctrl/Cmd+Y)"
+														>
+															<Redo2 size={16} color="#000000" />
+														</button>
+													</>
+												)}
+
+												{/* 요소 삭제 모드: 선택 항목 액션 */}
 												{editorMode === "component" &&
 													selectedElements.length > 0 && (
 														<>
-															<div
-																style={{
-																	width: "1px",
-																	height: "20px",
-																	backgroundColor: "#C0C0C0",
-																	margin: "0 4px",
-																}}
-															/>
-
-															{/* 실행 취소/다시 실행 버튼 */}
-															<button
-																onClick={() => {
-																	const iframeDoc =
-																		translationIframeRef.current
-																			?.contentDocument;
-																	if (!iframeDoc) return;
-
-																	if (undoStackRef.current.length > 0) {
-																		redoStackRef.current.push(
-																			currentEditorHtmlRef.current,
-																		);
-																		const previousHtml =
-																			undoStackRef.current.pop()!;
-																		currentEditorHtmlRef.current = previousHtml;
-
-																		iframeDoc.open();
-																		iframeDoc.write(previousHtml);
-																		iframeDoc.close();
-
-																		setTranslationHtml(previousHtml);
-																		setSelectedElements([]);
-																	}
-																}}
-																style={{
-																	padding: "4px 8px",
-																	fontSize: "11px",
-																	border: "1px solid #A9A9A9",
-																	borderRadius: "3px",
-																	backgroundColor: "#FFFFFF",
-																	color: "#000000",
-																	cursor: "pointer",
-																	display: "flex",
-																	alignItems: "center",
-																	justifyContent: "center",
-																}}
-																title="실행 취소 (Ctrl/Cmd+Z)"
-															>
-																<Undo2 size={16} color="#000000" />
-															</button>
-															<button
-																onClick={() => {
-																	const iframeDoc =
-																		translationIframeRef.current
-																			?.contentDocument;
-																	if (!iframeDoc) return;
-
-																	if (redoStackRef.current.length > 0) {
-																		undoStackRef.current.push(
-																			currentEditorHtmlRef.current,
-																		);
-																		const nextHtml =
-																			redoStackRef.current.pop()!;
-																		currentEditorHtmlRef.current = nextHtml;
-
-																		iframeDoc.open();
-																		iframeDoc.write(nextHtml);
-																		iframeDoc.close();
-
-																		setTranslationHtml(nextHtml);
-																		setSelectedElements([]);
-																	}
-																}}
-																style={{
-																	padding: "4px 8px",
-																	fontSize: "11px",
-																	border: "1px solid #A9A9A9",
-																	borderRadius: "3px",
-																	backgroundColor: "#FFFFFF",
-																	color: "#000000",
-																	cursor: "pointer",
-																	display: "flex",
-																	alignItems: "center",
-																	justifyContent: "center",
-																}}
-																title="다시 실행 (Ctrl/Cmd+Y)"
-															>
-																<Redo2 size={16} color="#000000" />
-															</button>
-
 															<div
 																style={{
 																	width: "1px",
@@ -2807,9 +2866,20 @@ export default function DocumentReview() {
 																			.contentDocument;
 																	if (!iframeDoc) return;
 
-																	// Undo Stack에 현재 상태 저장
+																	const savedScrollY =
+																		translationIframeRef.current?.contentWindow
+																			?.scrollY ?? 0;
+
+																	// 삭제 직전 실제 최신 DOM을 선택 테두리 제거 후 Undo Stack에 저장
+																	selectedElements.forEach((el) => {
+																		el.classList.remove("component-selected");
+																		el.style.outline = "";
+																		el.style.boxShadow = "";
+																		el.style.backgroundColor = "";
+																		el.style.outlineOffset = "";
+																	});
 																	undoStackRef.current.push(
-																		currentEditorHtmlRef.current,
+																		iframeDoc.documentElement.outerHTML,
 																	);
 																	redoStackRef.current = [];
 
@@ -2822,6 +2892,12 @@ export default function DocumentReview() {
 																		iframeDoc.documentElement.outerHTML;
 																	currentEditorHtmlRef.current = updatedHtml;
 																	setTranslationHtml(updatedHtml);
+																	setTimeout(() => {
+																		translationIframeRef.current?.contentWindow?.scrollTo(
+																			0,
+																			savedScrollY,
+																		);
+																	}, 100);
 																	console.log(
 																		"🗑️ 선택된 요소 삭제:",
 																		selectedElements.length,
@@ -2836,6 +2912,55 @@ export default function DocumentReview() {
 													)}
 											</div>
 										</div>
+										{editorMode === "component" && (
+											<div
+												style={{
+													padding: "6px 12px",
+													backgroundColor: "#EFF6FF",
+													borderBottom: "1px solid #BFDBFE",
+													display: "flex",
+													alignItems: "center",
+													justifyContent: "space-between",
+													gap: "8px",
+													fontSize: "12px",
+													color: "#1E40AF",
+												}}
+											>
+												<span>
+													<strong>요소 삭제 모드</strong>입니다. 불필요한 박스·이미지를 클릭해 삭제할 수 있으며, 글자를 수정하려면 <strong>텍스트 편집</strong>으로 돌아가세요.
+												</span>
+												<button
+													type="button"
+													onClick={() => {
+														const iframeDoc =
+															translationIframeRef.current?.contentDocument ||
+															translationIframeRef.current?.contentWindow
+																?.document;
+														if (iframeDoc?.documentElement) {
+															const latestHtml =
+																iframeDoc.documentElement.outerHTML;
+															currentEditorHtmlRef.current = latestHtml;
+															setTranslationHtml(latestHtml);
+														}
+														setSelectedElements([]);
+														setEditorMode("text");
+													}}
+													style={{
+														padding: "3px 8px",
+														fontSize: "11px",
+														fontWeight: 600,
+														borderRadius: "4px",
+														border: "1px solid #3B82F6",
+														backgroundColor: "#FFFFFF",
+														color: "#1D4ED8",
+														cursor: "pointer",
+														flexShrink: 0,
+													}}
+												>
+													텍스트 편집으로 돌아가기
+												</button>
+											</div>
+										)}
 
 										{/* iframe 에디터 */}
 										<iframe

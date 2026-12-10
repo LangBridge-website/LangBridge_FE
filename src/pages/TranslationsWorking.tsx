@@ -290,6 +290,7 @@ type WorkingRowItem = DocumentListItem & {
 	isLoadingRow?: boolean;
 	createdById?: number;
 	hasHandoverRequest?: boolean;
+	latestHandover?: DocumentResponse["latestHandover"];
 	rowNumber?: number;
 };
 
@@ -327,12 +328,15 @@ export default function TranslationsWorking() {
 	);
 	const [sortOption, setSortOption] = useState<DocumentSortOption>({
 		field: "createdAt",
-		order: "asc",
+		order: "desc",
 	});
 	const [selectedStatuses, setSelectedStatuses] = useState<DocumentState[]>([]);
 	const [startTranslationLoading, setStartTranslationLoading] = useState(false);
 	const [continueTranslationLoading, setContinueTranslationLoading] =
 		useState(false);
+	const [memoPreviewRow, setMemoPreviewRow] = useState<WorkingRowItem | null>(
+		null,
+	);
 
 	const completedParagraphsByDocIdRef = useRef<Map<number, number[]>>(new Map());
 	const copiesBySourceIdRef = useRef<Map<number, WorkingRowItem[]>>(new Map());
@@ -374,6 +378,7 @@ export default function TranslationsWorking() {
 				const row: WorkingRowItem = { ...listItem };
 				if (doc.createdBy?.id != null) row.createdById = doc.createdBy.id;
 				row.hasHandoverRequest = !!doc.latestHandover;
+				row.latestHandover = doc.latestHandover;
 				return row;
 			});
 		},
@@ -825,6 +830,26 @@ export default function TranslationsWorking() {
 		});
 	}, []);
 
+	const handleResumeMyTranslationFromSource = async (doc: DocumentListItem) => {
+		if (startTranslationLoading) return;
+		setStartTranslationLoading(true);
+		try {
+			const myCopy = await documentApi.getMyCopyBySourceId(doc.id);
+			if (myCopy) {
+				navigate(`/translations/${myCopy.id}/work`, {
+					state: { from: "/translations/working" },
+				});
+				return;
+			}
+			alert("진행 중인 내 번역본을 찾을 수 없습니다.");
+		} catch (err) {
+			console.error("내 번역본 조회 실패:", err);
+			alert("내 번역본을 불러오는데 실패했습니다.");
+		} finally {
+			setStartTranslationLoading(false);
+		}
+	};
+
 	const handleStartTranslation = async (doc: DocumentListItem) => {
 		if (startTranslationLoading) return;
 
@@ -835,21 +860,25 @@ export default function TranslationsWorking() {
 			if (!proceed) return;
 		}
 
+		let replaceExisting = false;
 		try {
 			const myCopy = await documentApi.getMyCopyBySourceId(doc.id);
-			if (myCopy) {
-				const proceed = window.confirm(
-					"이미 이 문서의 번역을 진행 중입니다. 이어하기를 사용해주세요. 그래도 새로 번역을 시작하시겠습니까?",
+			if (myCopy && myCopy.status === "IN_TRANSLATION") {
+				const replace = window.confirm(
+					"이미 이 문서에서 번역 중인 내 작업본이 있습니다.\n기존 내 번역본을 중단(삭제)하고 처음부터 새로 시작하시겠습니까?\n(취소하면 기존 번역을 유지합니다.)",
 				);
-				if (!proceed) return;
+				if (!replace) return;
+				replaceExisting = true;
 			}
 		} catch (err) {
-			console.warn("내 복사본 조회 실패 (번역 시작 계속 진행):", err);
+			console.warn("내 복사본 조회 실패:", err);
 		}
 
 		setStartTranslationLoading(true);
 		try {
-			const res = await translationWorkApi.startTranslation(doc.id);
+			const res = await translationWorkApi.startTranslation(doc.id, {
+				replaceExisting,
+			});
 			navigate(`/translations/${res.id}/work`, {
 				state: { from: "/translations/working" },
 			});
@@ -868,11 +897,28 @@ export default function TranslationsWorking() {
 		}
 	};
 
-	const handleHandoverContinue = async (doc: DocumentListItem) => {
+	const handleHandoverContinue = async (doc: WorkingRowItem) => {
 		if (continueTranslationLoading) return;
+		const sourceId = doc.sourceDocumentId ?? doc.id;
+		let replaceExisting = false;
+		try {
+			const myCopy = await documentApi.getMyCopyBySourceId(sourceId);
+			if (myCopy && myCopy.status === "IN_TRANSLATION") {
+				const replace = window.confirm(
+					"한 원문에는 하나의 번역본만 진행할 수 있습니다.\n기존 내 번역본을 중단(삭제)하고 이 버전을 이어받으시겠습니까?",
+				);
+				if (!replace) return;
+				replaceExisting = true;
+			}
+		} catch (err) {
+			console.warn("내 복사본 조회 실패:", err);
+		}
+
 		setContinueTranslationLoading(true);
 		try {
-			const newDoc = await documentApi.copyForContinuation(doc.id);
+			const newDoc = await documentApi.copyForContinuation(doc.id, {
+				replaceExisting,
+			});
 			navigate(`/translations/${newDoc.id}/work`, {
 				state: { from: "/translations/working" },
 			});
@@ -884,10 +930,60 @@ export default function TranslationsWorking() {
 			const msg =
 				anyErr?.response?.data?.message ||
 				anyErr?.message ||
-				"이어서 새로 번역하기에 실패했습니다.";
+				"이어받기에 실패했습니다.";
 			alert(msg);
 		} finally {
 			setContinueTranslationLoading(false);
+		}
+	};
+
+	const handleAbandonMyCopy = async (row: WorkingRowItem) => {
+		const confirmed = window.confirm(
+			`"${row.title}" 번역 작업을 중단(삭제)하시겠습니까?\n임시 저장된 내용이 삭제되며, 이후 새로 시작하거나 다른 버전을 이어받을 수 있습니다.`,
+		);
+		if (!confirmed) return;
+		try {
+			await documentApi.deleteDocument(row.id);
+			const sourceId = row.sourceDocumentId;
+			if (sourceId != null) {
+				setCopiesBySourceId((prev) => {
+					const next = new Map(prev);
+					const list = next.get(sourceId);
+					if (list) {
+						next.set(
+							sourceId,
+							list.filter((c) => c.id !== row.id),
+						);
+					}
+					return next;
+				});
+			}
+			setWorkingCopyIds((prev) => {
+				const next = new Set(prev);
+				next.delete(row.id);
+				return next;
+			});
+			if (sourceId != null) {
+				const remaining = (copiesBySourceId.get(sourceId) ?? []).filter(
+					(c) =>
+						c.id !== row.id &&
+						(workingCopyIds.has(Number(c.id)) ||
+							Number(c.createdById) === Number(user?.id)),
+				);
+				if (remaining.length === 0) {
+					setSourceDocuments((prev) => prev.filter((d) => d.id !== sourceId));
+				}
+			}
+		} catch (err: unknown) {
+			const anyErr = err as {
+				response?: { data?: { message?: string } };
+				message?: string;
+			};
+			alert(
+				anyErr?.response?.data?.message ||
+					anyErr?.message ||
+					"작업 중단(삭제)에 실패했습니다.",
+			);
 		}
 	};
 
@@ -1013,7 +1109,7 @@ export default function TranslationsWorking() {
 
 	const numberColumn: TableColumn<WorkingRowItem> = {
 		key: "rowNumber",
-		label: "생성 문서",
+		label: "번역 수",
 		sortKey: "generatedCopyCount",
 		width: "minmax(2.5rem, max-content)",
 		align: "center",
@@ -1062,7 +1158,7 @@ export default function TranslationsWorking() {
 			key: "title",
 			label: "문서 제목",
 			sortKey: "title",
-			width: "minmax(2.5rem, 1fr)",
+			width: "minmax(120px, 1fr)",
 			render: (item) => {
 				const row = item as WorkingRowItem;
 				const sourceLabel = getSourceLabel(item.originalUrl);
@@ -1070,8 +1166,8 @@ export default function TranslationsWorking() {
 				<div
 					style={{
 						display: "flex",
-						alignItems: "flex-start",
-						gap: "3px",
+						alignItems: "center",
+						gap: "4px",
 						paddingLeft: item.isCopyRow ? 18 : 0,
 						minWidth: 0,
 						width: "100%",
@@ -1084,13 +1180,12 @@ export default function TranslationsWorking() {
 							color: "#000000",
 							fontSize: "12px",
 							minWidth: 0,
-							whiteSpace: "normal",
+							flex: "1 1 0",
+							display: "block",
+							whiteSpace: "nowrap",
 							overflow: "hidden",
-							display: "-webkit-box",
-							WebkitLineClamp: 2,
-							WebkitBoxOrient: "vertical" as const,
-							lineHeight: 1.28,
-							wordBreak: "break-word",
+							textOverflow: "ellipsis",
+							lineHeight: 1.3,
 						}}
 						title={item.title}
 					>
@@ -1124,7 +1219,7 @@ export default function TranslationsWorking() {
 								flexShrink: 0,
 							}}
 						>
-							(복사본)
+							(번역본)
 						</span>
 					)}
 				</div>
@@ -1195,19 +1290,35 @@ export default function TranslationsWorking() {
 				}
 				if (row.hasHandoverRequest) {
 					return wrapStatus(
-						<span
-							style={{
-								display: "inline-block",
-								padding: "2px 5px",
-								borderRadius: "4px",
-								fontSize: "10px",
-								fontWeight: 500,
-								backgroundColor: "#E8F0E8",
-								color: "#2E7D32",
-							}}
-						>
-							인계 요청
-						</span>,
+						<>
+							<StatusBadge status={item.status} compact />
+							<button
+								type="button"
+								onClick={(e) => {
+									e.stopPropagation();
+									setMemoPreviewRow(row);
+								}}
+								title={
+									row.latestHandover?.memo
+										? `메모 확인: ${row.latestHandover.memo}`
+										: "메모 확인"
+								}
+								style={{
+									display: "inline-flex",
+									alignItems: "center",
+									padding: "2px 6px",
+									borderRadius: "4px",
+									fontSize: "10px",
+									fontWeight: 600,
+									backgroundColor: "#E8F5E9",
+									color: "#2E7D32",
+									border: "1px solid #A5D6A7",
+									cursor: "pointer",
+								}}
+							>
+								메모 확인
+							</button>
+						</>,
 					);
 				}
 				return wrapStatus(<StatusBadge status={item.status} compact />);
@@ -1360,21 +1471,25 @@ export default function TranslationsWorking() {
 					!isSessionOwner &&
 					(isSourceRow ||
 						(item.isCopyRow && Number(row.id) === Number(activeCopyId)));
-				const showStartBtn = isSourceRow && !adminEditLocked;
+				const hasMyActiveCopyOnSource =
+					isSourceRow && myInTranslationBySourceId.get(item.id) === true;
+				const showStartBtn =
+					isSourceRow && !hasMyActiveCopyOnSource && !adminEditLocked;
+				const showSourceResumeMyBtn =
+					isSourceRow && hasMyActiveCopyOnSource && !adminEditLocked;
 				const isMyCopy =
 					item.isCopyRow &&
 					(workingCopyIds.has(Number(row.id)) ||
 						Number(row.createdById) === Number(user?.id));
-				const hasHandoverRequest = !!row.hasHandoverRequest;
 				const showResumeBtn = isMyCopy && !adminEditLocked;
-				const showHandoverContinueBtn =
-					item.isCopyRow && !isMyCopy && hasHandoverRequest && !adminEditLocked;
-				const showContinueBtn =
-					item.isCopyRow &&
-					isAdmin &&
-					!isMyCopy &&
-					!hasHandoverRequest &&
+				const showAbandonBtn =
+					isMyCopy &&
+					item.status === DocumentState.IN_TRANSLATION &&
 					!adminEditLocked;
+				const showTakeoverCopyBtn =
+					item.isCopyRow && !isMyCopy && !adminEditLocked;
+				const showAdminDirectEditBtn =
+					item.isCopyRow && isAdmin && !isMyCopy && !adminEditLocked;
 
 				return (
 					<div
@@ -1408,6 +1523,18 @@ export default function TranslationsWorking() {
 								번역 시작
 							</Button>
 						)}
+						{showSourceResumeMyBtn && (
+							<Button
+								variant="primary"
+								onClick={(e) => {
+									if (e) e.stopPropagation();
+									handleResumeMyTranslationFromSource(item);
+								}}
+								style={{ fontSize: "12px", padding: "6px 12px" }}
+							>
+								내 번역 이어하기
+							</Button>
+						)}
 						{showResumeBtn && (
 							<Button
 								variant="primary"
@@ -1422,30 +1549,55 @@ export default function TranslationsWorking() {
 								이어하기
 							</Button>
 						)}
-						{showHandoverContinueBtn && (
+						{showAbandonBtn && (
+							<Button
+								variant="secondary"
+								onClick={(e) => {
+									if (e) e.stopPropagation();
+									handleAbandonMyCopy(row);
+								}}
+								style={{
+									fontSize: "12px",
+									padding: "6px 10px",
+									color: "#B91C1C",
+									borderColor: "#FCA5A5",
+								}}
+							>
+								작업 중단
+							</Button>
+						)}
+						{showTakeoverCopyBtn && (
 							<Button
 								variant="primary"
 								onClick={(e) => {
 									if (e) e.stopPropagation();
-									handleHandoverContinue(item);
+									const ok = window.confirm(
+										`[이어받기 안내]\n\n• 기존 작업자(${row.currentWorker || "다른 봉사자"})의 문서는 그대로 유지됩니다.\n• 현재 번역 내용을 복사해 내 전용 새 버전으로 이어서 번역합니다.\n\n이 버전으로 이어받으시겠습니까?`,
+									);
+									if (!ok) return;
+									handleHandoverContinue(row);
 								}}
 								style={{ fontSize: "12px", padding: "6px 12px" }}
 							>
 								이어받기
 							</Button>
 						)}
-						{showContinueBtn && (
+						{showAdminDirectEditBtn && (
 							<Button
 								variant="secondary"
 								onClick={(e) => {
 									if (e) e.stopPropagation();
+									const ok = window.confirm(
+										`[관리자 직접 편집 안내]\n\n• 새 버전을 만들지 않고 ${row.currentWorker ? `${row.currentWorker}님의 기존 작업본` : "선택한 기존 작업본"}을 직접 수정합니다.\n• 편집 중에는 동일 원문의 봉사자 임시 저장·완료가 일시 제한됩니다.\n• 기존 문서를 보존하려면 '이어받기'를 사용해 주세요.\n\n직접 편집으로 이동하시겠습니까?`,
+									);
+									if (!ok) return;
 									navigate(`/translations/${item.id}/work`, {
 										state: { from: "/translations/working" },
 									});
 								}}
-								style={{ fontSize: "12px", padding: "6px 12px" }}
+								style={{ fontSize: "12px", padding: "6px 10px" }}
 							>
-								이어서 번역하기
+								직접 편집
 							</Button>
 						)}
 					</div>
@@ -1940,7 +2092,8 @@ export default function TranslationsWorking() {
 					</div>
 				) : (
 					<Table
-						columnGap="0.1rem"
+						fitWidth
+						columnGap="0.35rem"
 						columns={columns}
 						data={tableData}
 						onRowClick={(item) => {
@@ -1988,6 +2141,148 @@ export default function TranslationsWorking() {
 					/>
 				)}
 			</div>
+
+			{/* 메모 확인 모달 */}
+			{memoPreviewRow && memoPreviewRow.latestHandover && (
+				<div
+					style={{
+						position: "fixed",
+						inset: 0,
+						backgroundColor: "rgba(0, 0, 0, 0.45)",
+						display: "flex",
+						alignItems: "center",
+						justifyContent: "center",
+						zIndex: 1100,
+						padding: "16px",
+					}}
+					onClick={() => setMemoPreviewRow(null)}
+				>
+					<div
+						style={{
+							backgroundColor: colors.surface,
+							borderRadius: "10px",
+							border: `1px solid ${colors.border}`,
+							width: "480px",
+							maxWidth: "100%",
+							padding: "22px",
+							boxShadow: "0 12px 32px rgba(0,0,0,0.16)",
+						}}
+						onClick={(e) => e.stopPropagation()}
+					>
+						<h3
+							style={{
+								fontSize: "16px",
+								fontWeight: 600,
+								color: "#111827",
+								marginBottom: "14px",
+							}}
+						>
+							메모 확인
+						</h3>
+						<div
+							style={{
+								display: "flex",
+								flexDirection: "column",
+								gap: "12px",
+								marginBottom: "18px",
+								fontSize: "13px",
+							}}
+						>
+							{memoPreviewRow.latestHandover.handedOverBy && (
+								<div style={{ color: colors.secondaryText }}>
+									작성자:{" "}
+									<strong style={{ color: "#111827" }}>
+										{memoPreviewRow.latestHandover.handedOverBy.name}
+									</strong>
+									{memoPreviewRow.latestHandover.handedOverAt && (
+										<span>
+											{" "}
+											·{" "}
+											{new Date(
+												memoPreviewRow.latestHandover.handedOverAt,
+											).toLocaleString("ko-KR")}
+										</span>
+									)}
+								</div>
+							)}
+							<div>
+								<div
+									style={{
+										fontSize: "12px",
+										fontWeight: 600,
+										color: colors.secondaryText,
+										marginBottom: "4px",
+									}}
+								>
+									남은 작업 / 참고 메모
+								</div>
+								<div
+									style={{
+										padding: "10px 12px",
+										borderRadius: "6px",
+										backgroundColor: "#FFFBEB",
+										border: "1px solid #FDE68A",
+										whiteSpace: "pre-wrap",
+										lineHeight: 1.55,
+										color: "#111827",
+									}}
+								>
+									{memoPreviewRow.latestHandover.memo}
+								</div>
+							</div>
+							{memoPreviewRow.latestHandover.terms && (
+								<div>
+									<div
+										style={{
+											fontSize: "12px",
+											fontWeight: 600,
+											color: colors.secondaryText,
+											marginBottom: "4px",
+										}}
+									>
+										주의 용어 / 표현
+									</div>
+									<div
+										style={{
+											padding: "10px 12px",
+											borderRadius: "6px",
+											backgroundColor: "#F9FAFB",
+											border: `1px solid ${colors.border}`,
+											whiteSpace: "pre-wrap",
+											lineHeight: 1.55,
+											color: "#111827",
+										}}
+									>
+										{memoPreviewRow.latestHandover.terms}
+									</div>
+								</div>
+							)}
+						</div>
+						<div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+							<Button
+								variant="secondary"
+								onClick={() => setMemoPreviewRow(null)}
+								style={{ fontSize: "12px" }}
+							>
+								닫기
+							</Button>
+							{Number(memoPreviewRow.createdById) !== Number(user?.id) && (
+								<Button
+									variant="primary"
+									onClick={() => {
+										const target = memoPreviewRow;
+										setMemoPreviewRow(null);
+										handleHandoverContinue(target);
+									}}
+									style={{ fontSize: "12px" }}
+								>
+									이 버전 이어받기
+								</Button>
+							)}
+						</div>
+					</div>
+				</div>
+			)}
 		</div>
 	);
 }

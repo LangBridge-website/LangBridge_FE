@@ -75,8 +75,8 @@ const statusChipStyles: Record<
 const DOCUMENTS_TABLE_COLUMN_GAP = "2px";
 const DOCUMENTS_TABLE_HEADER_PADDING = "0.75rem 0.1rem";
 const DOCUMENTS_TABLE_ROW_PADDING = "1rem 0.1rem";
-/** 문서 제목 열 최대 너비(그리드 트랙) — 넘치면 … */
-const DOCUMENTS_TITLE_COL_MAX = "minmax(0, 478px)";
+/** 문서 제목 열 너비(그리드 트랙) — 남는 폭만 쓰고 넘치면 … */
+const DOCUMENTS_TITLE_COL_MAX = "minmax(120px, 1fr)";
 /** 문서 제목 ↔ 카테고리 사이 여유 */
 const DOCUMENTS_TITLE_CELL_OUTER: CSSProperties = { paddingRight: "0.7rem" };
 /** 최근 수정 ↔ 담당 관리자 사이 여유 */
@@ -1035,7 +1035,7 @@ export default function Documents() {
 
 	const countColumn: TableColumn<RowItem> = {
 		key: "generatedCopyCount",
-		label: "생성 문서",
+		label: "번역 수",
 		sortKey: "generatedCopyCount",
 		width: "70px",
 		align: "center",
@@ -1195,7 +1195,7 @@ export default function Documents() {
 									flexShrink: 0,
 								}}
 							>
-								(복사본)
+								(번역본)
 							</span>
 						)}
 					</div>
@@ -1287,7 +1287,7 @@ export default function Documents() {
 								color: "#2E7D32",
 							}}
 						>
-							인계 요청
+							메모 있음
 						</span>
 					);
 				}
@@ -1843,6 +1843,7 @@ export default function Documents() {
 					</div>
 				) : (
 					<Table
+						fitWidth
 						columns={columns}
 						columnGap={DOCUMENTS_TABLE_COLUMN_GAP}
 						headerPadding={DOCUMENTS_TABLE_HEADER_PADDING}

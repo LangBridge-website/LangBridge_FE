@@ -75,7 +75,7 @@ export default function TranslationsHandover() {
         setDocuments(handoverDocItems);
       } catch (err) {
         console.error('인계 요청 문서 조회 실패:', err);
-        setError('인계 요청 문서를 불러오는데 실패했습니다.');
+        setError('메모가 등록된 문서를 불러오는데 실패했습니다.');
       } finally {
         setLoading(false);
       }
@@ -135,7 +135,7 @@ export default function TranslationsHandover() {
             whiteSpace: 'nowrap',
           }}
         >
-          인계 요청
+          메모 있음
         </span>
       ),
     },
@@ -158,7 +158,7 @@ export default function TranslationsHandover() {
     },
     {
       key: 'handoverByName',
-      label: '인계자',
+      label: '작성자',
       width: 'minmax(5.5rem, 0.65fr)',
       render: (item) => (
         <span
@@ -174,7 +174,7 @@ export default function TranslationsHandover() {
     },
     {
       key: 'handoverAt',
-      label: '인계 시각',
+      label: '작성 시각',
       width: 'minmax(8.5rem, 0.75fr)',
       align: 'right',
       render: (item) => (
@@ -191,7 +191,7 @@ export default function TranslationsHandover() {
     },
     {
       key: 'handoverMemo',
-      label: '인계 메모',
+      label: '메모',
       width: 'minmax(10rem, 1.5fr)',
       render: (item) => (
         <span
@@ -255,7 +255,7 @@ export default function TranslationsHandover() {
     <div style={{ padding: '24px', backgroundColor: colors.primaryBackground, minHeight: '100vh' }}>
       <div style={{ maxWidth: '1400px', margin: '0 auto' }}>
         <h1 style={{ fontSize: '20px', fontWeight: 600, color: '#000000', marginBottom: '8px' }}>
-          인계 요청 문서 관리
+          작업 메모 문서 관리
         </h1>
         <div style={{
           fontSize: '13px',
@@ -265,7 +265,7 @@ export default function TranslationsHandover() {
           backgroundColor: '#F8F9FA',
           borderRadius: '4px',
         }}>
-          번역 작업 중 인계 요청을 남긴 문서 목록입니다. 인계 메모를 확인한 뒤 이어받기를 하면 해당 문서를 이어서 번역할 수 있습니다.
+          번역 작업 중 메모를 남긴 문서 목록입니다. 메모를 확인한 뒤 이어받기를 하면 해당 문서를 이어서 번역할 수 있습니다.
         </div>
 
         {loading ? (
@@ -278,7 +278,7 @@ export default function TranslationsHandover() {
           </div>
         ) : documents.length === 0 ? (
           <div style={{ padding: '48px', textAlign: 'center', color: colors.secondaryText, fontSize: '13px' }}>
-            인계 요청된 문서가 없습니다.
+            메모가 등록된 문서가 없습니다.
           </div>
         ) : (
           <Table
@@ -296,7 +296,7 @@ export default function TranslationsHandover() {
       <Modal
         isOpen={!!handoverMemoModalDoc}
         onClose={() => !continueLoading && setHandoverMemoModalDoc(null)}
-        title="인계 메모 확인"
+        title="메모 확인"
         onConfirm={handleContinueWithMemoConfirm}
         confirmText={continueLoading ? '처리 중...' : '확인하고 이어받기'}
         cancelText="취소"
@@ -306,15 +306,15 @@ export default function TranslationsHandover() {
           <div style={{ fontSize: '13px' }}>
             <p style={{ marginBottom: '12px', fontWeight: 600 }}>"{handoverMemoModalDoc.title}"</p>
             <div style={{ marginBottom: '12px' }}>
-              <span style={{ color: colors.secondaryText, display: 'block', marginBottom: '4px' }}>인계자</span>
+              <span style={{ color: colors.secondaryText, display: 'block', marginBottom: '4px' }}>작성자</span>
               <span>{handoverMemoModalDoc.handoverByName || '-'}</span>
             </div>
             <div style={{ marginBottom: '12px' }}>
-              <span style={{ color: colors.secondaryText, display: 'block', marginBottom: '4px' }}>인계 시각</span>
+              <span style={{ color: colors.secondaryText, display: 'block', marginBottom: '4px' }}>작성 시각</span>
               <span>{formatLastModifiedDateDisplay(handoverMemoModalDoc.handoverAt)}</span>
             </div>
             <div style={{ marginBottom: '12px' }}>
-              <span style={{ color: colors.secondaryText, display: 'block', marginBottom: '4px' }}>인계 메모</span>
+              <span style={{ color: colors.secondaryText, display: 'block', marginBottom: '4px' }}>남긴 메모</span>
               <div style={{ padding: '10px', backgroundColor: '#F5F5F5', borderRadius: '6px', whiteSpace: 'pre-wrap' }}>
                 {handoverMemoModalDoc.handoverMemo || '-'}
               </div>

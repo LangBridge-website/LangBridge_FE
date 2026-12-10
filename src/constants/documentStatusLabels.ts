@@ -4,8 +4,8 @@ import { DocumentState } from '../types/translation';
 export const DOCUMENT_STATUS_LABELS: Record<DocumentState, string> = {
   /** 저장 전·임시 문서 (API DRAFT) */
   DRAFT: '임시',
-  /** 번역 대기 단계는 UI에서 '초안'으로 통일 (번역 대기 문구 미사용) */
-  PENDING_TRANSLATION: '초안',
+  /** 번역 대기 단계 */
+  PENDING_TRANSLATION: '번역 대기',
   IN_TRANSLATION: '번역 중',
   PENDING_REVIEW: '검토 중',
   APPROVED: '승인 완료',
