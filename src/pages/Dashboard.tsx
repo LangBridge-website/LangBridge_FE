@@ -7,6 +7,7 @@ import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Document, DashboardData } from '../types/dashboard';
 import { documentApi, DashboardDocumentCardResponse } from '../services/documentApi';
+import { translationWorkApi } from '../services/translationWorkApi';
 import { ReviewResponse } from '../services/reviewApi';
 import { categoryApi } from '../services/categoryApi';
 import { formatLastModifiedDate } from '../utils/dateUtils';
@@ -15,7 +16,8 @@ import { colors } from '../constants/designTokens';
 
 function categoryLabel(categoryId: number | undefined, categoryMap: Map<number, string>): string {
   if (categoryId == null) return '미분류';
-  return categoryMap.has(categoryId) ? categoryMap.get(categoryId)! : `카테고리 ${categoryId}`;
+  const key = Number(categoryId);
+  return categoryMap.has(key) ? categoryMap.get(key)! : `카테고리 ${categoryId}`;
 }
 
 function mapDashboardCard(
@@ -69,6 +71,7 @@ const Dashboard: React.FC = () => {
     rejectedDocuments: [],
   });
   const [loading, setLoading] = useState(true);
+  const [startingDocId, setStartingDocId] = useState<number | null>(null);
   const [categoryMap, setCategoryMap] = useState<Map<number, string>>(new Map());
   const [favoriteStatus, setFavoriteStatus] = useState<Map<number, boolean>>(new Map());
 
@@ -119,67 +122,107 @@ const Dashboard: React.FC = () => {
     }));
   };
 
+  const handleResumeDocument = (docId: number) => {
+    navigate(`/translations/${docId}/work`, {
+      state: { from: '/dashboard' },
+    });
+  };
+
+  const handleQuickStartDocument = async (doc: Document) => {
+    if (startingDocId != null) return;
+    setStartingDocId(doc.id);
+    try {
+      // 이미 내가 진행 중인 복사본이 있으면 중복 생성하지 않고 바로 이어하기
+      const myCopy = await documentApi.getMyCopyBySourceId(doc.id);
+      if (myCopy && myCopy.status === 'IN_TRANSLATION') {
+        navigate(`/translations/${myCopy.id}/work`, {
+          state: { from: '/dashboard' },
+        });
+        return;
+      }
+      const created = await translationWorkApi.startTranslation(doc.id);
+      navigate(`/translations/${created.id}/work`, {
+        state: { from: '/dashboard' },
+      });
+    } catch (err: any) {
+      if (err?.response?.status === 409) {
+        try {
+          const myCopy = await documentApi.getMyCopyBySourceId(doc.id);
+          if (myCopy) {
+            navigate(`/translations/${myCopy.id}/work`, {
+              state: { from: '/dashboard' },
+            });
+            return;
+          }
+        } catch {
+          // fallback to alert
+        }
+      }
+      const msg =
+        err?.response?.data?.message ||
+        err?.message ||
+        '번역 시작에 실패했습니다.';
+      alert(msg);
+    } finally {
+      setStartingDocId(null);
+    }
+  };
+
   const isAdmin = useMemo(() => {
     return userRole === UserRole.SUPER_ADMIN || userRole === UserRole.ADMIN;
   }, [userRole]);
 
-  // 카테고리 목록 로드
+  // 카테고리 목록과 대시보드 데이터를 동시 로드 (카테고리 이름 매핑 레이스 컨디션 방지)
   useEffect(() => {
-    const loadCategories = async () => {
-      try {
-        const categoryList = await categoryApi.getAllCategories();
-        const map = new Map<number, string>();
-        categoryList.forEach(cat => {
-          map.set(cat.id, cat.name);
-        });
-        setCategoryMap(map);
-      } catch (error) {
-        console.error('카테고리 목록 로드 실패:', error);
-      }
-    };
-    loadCategories();
-  }, []);
-
-  // 대시보드 데이터 로드 (마운트 1회 — categoryMap 변경 시 재호출하지 않음)
-  useEffect(() => {
+    let cancelled = false;
     const loadDashboardData = async () => {
       try {
         setLoading(true);
-        const summary = await documentApi.getDashboardSummary();
+        const [categoryList, summary] = await Promise.all([
+          categoryApi.getAllCategories().catch((err) => {
+            console.error('카테고리 목록 로드 실패:', err);
+            return [];
+          }),
+          documentApi.getDashboardSummary(),
+        ]);
+        if (cancelled) return;
+
+        const resolvedCategoryMap = new Map<number, string>();
+        categoryList.forEach((cat) => {
+          resolvedCategoryMap.set(Number(cat.id), cat.name);
+        });
+        setCategoryMap(resolvedCategoryMap);
 
         setData({
           pendingDocuments: summary.pendingDocuments.map((card) =>
-            mapDashboardCard(card, categoryMap, { progress: 0 }),
+            mapDashboardCard(card, resolvedCategoryMap, { progress: 0 }),
           ),
           workingDocuments: summary.workingDocuments.map((card) =>
-            mapDashboardCard(card, categoryMap),
+            mapDashboardCard(card, resolvedCategoryMap),
           ),
           reviewPendingCount: summary.reviewPendingCount,
           latestReviewDocument: summary.latestReviewDocument
-            ? mapDashboardCard(summary.latestReviewDocument, categoryMap)
+            ? mapDashboardCard(summary.latestReviewDocument, resolvedCategoryMap)
             : undefined,
           approvedDocuments: summary.approvedDocuments?.map((card) =>
-            mapDashboardCard(card, categoryMap),
+            mapDashboardCard(card, resolvedCategoryMap),
           ),
           rejectedDocuments: summary.rejectedDocuments?.map((card) =>
-            mapDashboardCard(card, categoryMap),
+            mapDashboardCard(card, resolvedCategoryMap),
           ),
         });
       } catch (error) {
         console.error('대시보드 데이터 로드 실패:', error);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     loadDashboardData();
+    return () => {
+      cancelled = true;
+    };
   }, [user?.id, isAdmin]);
-
-  // 카테고리 이름만 갱신 (대시보드 API 재호출 방지)
-  useEffect(() => {
-    if (categoryMap.size === 0) return;
-    setData((prev) => remapDashboardCategories(prev, categoryMap));
-  }, [categoryMap]);
 
   // 찜 상태 로드 (일괄 API 1회)
   useEffect(() => {
@@ -221,10 +264,219 @@ const Dashboard: React.FC = () => {
       }}
     >
       <div className="max-w-7xl mx-auto">
+        {/* 상단 원클릭 바로 시작 배너 */}
+        {!loading && (data.workingDocuments.length > 0 || data.pendingDocuments.length > 0) && (
+          <div
+            style={{
+              marginBottom: '20px',
+              padding: '18px 22px',
+              borderRadius: '12px',
+              backgroundColor: '#FFFFFF',
+              border: `1px solid ${colors.border}`,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '16px',
+              flexWrap: 'wrap',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+            }}
+          >
+            <div style={{ flex: 1, minWidth: '240px' }}>
+              <div
+                style={{
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  color: '#4B5563',
+                  marginBottom: '4px',
+                }}
+              >
+                {data.workingDocuments.length > 0
+                  ? '가장 최근에 작업하던 문서'
+                  : '바로 시작할 수 있는 미번역 문서'}
+              </div>
+              <div
+                style={{
+                  fontSize: '16px',
+                  fontWeight: 600,
+                  color: '#111827',
+                  marginBottom: '4px',
+                }}
+              >
+                {data.workingDocuments.length > 0
+                  ? data.workingDocuments[0].title
+                  : data.pendingDocuments[0].title}
+              </div>
+              <div style={{ fontSize: '12px', color: colors.secondaryText }}>
+                {data.workingDocuments.length > 0
+                  ? `${data.workingDocuments[0].category}${data.workingDocuments[0].lastModified ? ` · 마지막 수정 ${data.workingDocuments[0].lastModified}` : ''}`
+                  : `${data.pendingDocuments[0].category}${data.pendingDocuments[0].estimatedVolume ? ` · ${data.pendingDocuments[0].estimatedVolume}` : ''}`}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+              {data.workingDocuments.length > 0 ? (
+                <Button
+                  variant="primary"
+                  onClick={() => handleResumeDocument(data.workingDocuments[0].id)}
+                  style={{ fontSize: '13px', padding: '10px 18px', fontWeight: 600 }}
+                >
+                  바로 이어서 번역하기 →
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  disabled={startingDocId === data.pendingDocuments[0].id}
+                  onClick={() => handleQuickStartDocument(data.pendingDocuments[0])}
+                  style={{ fontSize: '13px', padding: '10px 18px', fontWeight: 600 }}
+                >
+                  {startingDocId === data.pendingDocuments[0].id
+                    ? '준비 중...'
+                    : '이 문서 바로 번역 시작 →'}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* 2열 그리드 (데스크톱), 1열 스택 (모바일) */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* 카드 1: 지금 번역이 필요한 문서 */}
+          {/* 카드 1: 내가 작업 중인 문서 (최우선) */}
           <Card priority="primary">
+            <div className="space-y-4">
+              <div>
+                <h2
+                  style={{
+                    fontSize: '14px',
+                    fontWeight: 600,
+                    color: '#000000',
+                    fontFamily: 'system-ui, Pretendard, sans-serif',
+                    marginBottom: '4px',
+                  }}
+                >
+                  내가 작업 중인 문서
+                </h2>
+                <p
+                  style={{
+                    fontSize: '12px',
+                    color: '#696969',
+                    fontFamily: 'system-ui, Pretendard, sans-serif',
+                  }}
+                >
+                  {data.workingDocuments.length > 0
+                    ? `진행 중인 문서 ${data.workingDocuments.length}건 · 클릭해서 바로 이어서 번역하세요`
+                    : '번역 중인 문서가 생기면 이곳에서 바로 이어할 수 있습니다'}
+                </p>
+              </div>
+
+              {data.workingDocuments.length > 0 ? (
+                <div className="space-y-3">
+                  {data.workingDocuments.slice(0, 4).map((doc) => (
+                    <div
+                      key={doc.id}
+                      onClick={() => handleResumeDocument(doc.id)}
+                      style={{
+                        padding: '12px',
+                        border: `1px solid ${colors.border}`,
+                        borderRadius: '8px',
+                        backgroundColor: '#F8F9FA',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '12px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontSize: '13px',
+                            color: '#000000',
+                            fontFamily: 'system-ui, Pretendard, sans-serif',
+                            fontWeight: 500,
+                            marginBottom: '4px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={(e) => handleToggleFavorite(doc.id, e)}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              cursor: 'pointer',
+                              padding: '2px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              fontSize: '15px',
+                              color: (favoriteStatus.get(doc.id) || false) ? '#FFD700' : '#C0C0C0',
+                              transition: 'color 0.2s',
+                              flexShrink: 0,
+                            }}
+                            title={(favoriteStatus.get(doc.id) || false) ? '찜 해제' : '찜 추가'}
+                          >
+                            {(favoriteStatus.get(doc.id) || false) ? '★' : '☆'}
+                          </button>
+                          <span
+                            style={{
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                            title={doc.title}
+                          >
+                            {doc.title}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '12px',
+                            color: '#696969',
+                            fontFamily: 'system-ui, Pretendard, sans-serif',
+                          }}
+                        >
+                          {doc.category}
+                          {doc.lastModified ? ` · ${doc.lastModified}` : ''}
+                        </div>
+                      </div>
+                      <Button
+                        variant="primary"
+                        onClick={(e) => {
+                          if (e) e.stopPropagation();
+                          handleResumeDocument(doc.id);
+                        }}
+                        style={{ fontSize: '12px', padding: '6px 12px', flexShrink: 0 }}
+                      >
+                        이어하기
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div
+                  style={{
+                    fontSize: '13px',
+                    color: '#696969',
+                    fontFamily: 'system-ui, Pretendard, sans-serif',
+                    padding: '20px 0',
+                  }}
+                >
+                  현재 작업 중인 문서가 없습니다. 오른쪽에서 새 문서를 시작해 보세요!
+                </div>
+              )}
+
+              <Button
+                variant="secondary"
+                onClick={() => navigate('/translations/working')}
+                className="w-full"
+              >
+                내가 작업 중인 문서 전체 보기
+              </Button>
+            </div>
+          </Card>
+
+          {/* 카드 2: 지금 번역이 필요한 문서 */}
+          <Card priority="normal">
             <div className="space-y-4">
               <div>
                 <h2
@@ -245,13 +497,13 @@ const Dashboard: React.FC = () => {
                     fontFamily: 'system-ui, Pretendard, sans-serif',
                   }}
                 >
-                  즉시 참여 가능한 작업입니다
+                  즉시 참여 가능한 미번역 문서입니다 · 버튼 한 번으로 바로 시작하세요
                 </p>
               </div>
 
               {data.pendingDocuments.length > 0 ? (
                 <div className="space-y-3">
-                  {data.pendingDocuments.slice(0, 3).map((doc) => (
+                  {data.pendingDocuments.slice(0, 4).map((doc) => (
                     <div
                       key={doc.id}
                       style={{
@@ -261,10 +513,11 @@ const Dashboard: React.FC = () => {
                         backgroundColor: '#F8F9FA',
                         display: 'flex',
                         justifyContent: 'space-between',
-                        alignItems: 'flex-start',
+                        alignItems: 'center',
+                        gap: '12px',
                       }}
                     >
-                      <div style={{ flex: 1 }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
                         <div
                           style={{
                             fontSize: '13px',
@@ -272,7 +525,11 @@ const Dashboard: React.FC = () => {
                             fontFamily: 'system-ui, Pretendard, sans-serif',
                             fontWeight: 500,
                             marginBottom: '4px',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
                           }}
+                          title={doc.title}
                         >
                           {doc.title}
                         </div>
@@ -281,32 +538,20 @@ const Dashboard: React.FC = () => {
                             fontSize: '12px',
                             color: '#696969',
                             fontFamily: 'system-ui, Pretendard, sans-serif',
-                            marginBottom: '2px',
                           }}
                         >
                           {doc.category}
+                          {doc.estimatedVolume ? ` · ${doc.estimatedVolume}` : ''}
                         </div>
                       </div>
-                      <div
-                        style={{
-                          fontSize: '12px',
-                          color: '#696969',
-                          fontFamily: 'system-ui, Pretendard, sans-serif',
-                          marginLeft: '12px',
-                          flexShrink: 0,
-                          textAlign: 'right',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '2px',
-                        }}
+                      <Button
+                        variant="primary"
+                        disabled={startingDocId === doc.id}
+                        onClick={() => handleQuickStartDocument(doc)}
+                        style={{ fontSize: '12px', padding: '6px 12px', flexShrink: 0 }}
                       >
-                        {doc.estimatedVolume && (
-                          <div>{doc.estimatedVolume}</div>
-                        )}
-                        <div>
-                          {doc.progress !== undefined ? `${doc.progress}%` : '0%'} 완료
-                        </div>
-                      </div>
+                        {startingDocId === doc.id ? '시작 중...' : '번역 시작'}
+                      </Button>
                     </div>
                   ))}
                 </div>
@@ -324,129 +569,12 @@ const Dashboard: React.FC = () => {
               )}
 
               <Button
-                variant="primary"
+                variant="secondary"
                 onClick={() => navigate('/translations/pending')}
                 className="w-full"
               >
-                번역하러 가기
+                번역 목록 전체 보기
               </Button>
-            </div>
-          </Card>
-
-          {/* 카드 2: 내가 작업 중인 문서 */}
-          <Card priority="normal">
-            <div className="space-y-4">
-              <div>
-                <h2
-                  style={{
-                    fontSize: '14px',
-                    fontWeight: 600,
-                    color: '#000000',
-                    fontFamily: 'system-ui, Pretendard, sans-serif',
-                    marginBottom: '4px',
-                  }}
-                >
-                  내가 작업 중인 문서
-                </h2>
-                {data.workingDocuments.length > 0 && (
-                  <p
-                    style={{
-                      fontSize: '12px',
-                      color: '#696969',
-                      fontFamily: 'system-ui, Pretendard, sans-serif',
-                    }}
-                  >
-                    마지막 수정: {data.workingDocuments[0]?.lastModified || '정보 없음'}
-                  </p>
-                )}
-              </div>
-
-              {data.workingDocuments.length > 0 ? (
-                <div className="space-y-3">
-                  {data.workingDocuments.slice(0, 3).map((doc) => (
-                    <div
-                      key={doc.id}
-                      style={{
-                        padding: '12px',
-                        border: `1px solid ${colors.border}`,
-                        borderRadius: '8px',
-                        backgroundColor: '#F8F9FA',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'flex-start',
-                      }}
-                    >
-                      <div style={{ flex: 1 }}>
-                        <div
-                          style={{
-                            fontSize: '13px',
-                            color: '#000000',
-                            fontFamily: 'system-ui, Pretendard, sans-serif',
-                            fontWeight: 500,
-                            marginBottom: '4px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                          }}
-                        >
-                          <button
-                            onClick={(e) => handleToggleFavorite(doc.id, e)}
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              cursor: 'pointer',
-                              padding: '2px',
-                              display: 'flex',
-                              alignItems: 'center',
-                              fontSize: '16px',
-                              color: (favoriteStatus.get(doc.id) || false) ? '#FFD700' : '#C0C0C0',
-                              transition: 'color 0.2s',
-                            }}
-                            title={(favoriteStatus.get(doc.id) || false) ? '찜 해제' : '찜 추가'}
-                          >
-                            {(favoriteStatus.get(doc.id) || false) ? '★' : '☆'}
-                          </button>
-                          <span>{doc.title}</span>
-                        </div>
-                        <div
-                          style={{
-                            fontSize: '12px',
-                            color: '#696969',
-                            fontFamily: 'system-ui, Pretendard, sans-serif',
-                          }}
-                        >
-                          {doc.category}
-                        </div>
-                      </div>
-                      {doc.lastModified && (
-                        <div
-                          style={{
-                            fontSize: '12px',
-                            color: '#696969',
-                            fontFamily: 'system-ui, Pretendard, sans-serif',
-                            marginLeft: '12px',
-                            flexShrink: 0,
-                            textAlign: 'right',
-                          }}
-                        >
-                          {doc.lastModified}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div
-                  style={{
-                    fontSize: '13px',
-                    color: '#696969',
-                    fontFamily: 'system-ui, Pretendard, sans-serif',
-                    padding: '20px 0',
-                  }}
-                >
-                  현재 작업 중인 문서가 없습니다
-                </div>
-              )}
             </div>
           </Card>
 
