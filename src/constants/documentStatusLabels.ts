@@ -4,9 +4,9 @@ import { DocumentState } from '../types/translation';
 export const DOCUMENT_STATUS_LABELS: Record<DocumentState, string> = {
   /** 저장 전·임시 문서 (API DRAFT) */
   DRAFT: '임시',
-  /** 번역 대기 단계 */
-  PENDING_TRANSLATION: '번역 대기',
-  IN_TRANSLATION: '번역 중',
+  /** 편집 대기 단계 */
+  PENDING_TRANSLATION: '편집 대기',
+  IN_TRANSLATION: '편집 중',
   PENDING_REVIEW: '검토 중',
   APPROVED: '승인 완료',
   PUBLISHED: '게시 완료',

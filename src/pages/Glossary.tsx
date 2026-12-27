@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
+import { MoreHorizontal, Trash2 } from 'lucide-react';
 import { Table, TableColumn } from '../components/Table';
 import { colors } from '../constants/designTokens';
 import { termApi, TermDictionaryResponse, CreateTermRequest, UpdateTermRequest, BatchCreateTermRequest } from '../services/termApi';
@@ -40,6 +42,40 @@ export default function Glossary() {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [selectedTerm, setSelectedTerm] = useState<TermDictionaryResponse | null>(null);
+  const [actionMenuState, setActionMenuState] = useState<{
+    term: TermDictionaryResponse;
+    top: number;
+    right: number;
+    openUpward: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!actionMenuState) return;
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-glossary-action-menu]')) {
+        return;
+      }
+      setActionMenuState(null);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setActionMenuState(null);
+      }
+    };
+    const handleClose = () => setActionMenuState(null);
+
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('scroll', handleClose, true);
+    window.addEventListener('resize', handleClose);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('scroll', handleClose, true);
+      window.removeEventListener('resize', handleClose);
+    };
+  }, [actionMenuState]);
   
   // 폼 상태 (관리자만 사용)
   const [formData, setFormData] = useState<CreateTermRequest>({
@@ -324,30 +360,34 @@ export default function Glossary() {
     }
   };
 
-  // 컬럼 정의 (관리자일 때 추가 컬럼 포함)
+  // 컬럼 정의 (고정 폭 컬럼 + 유동 fr 컬럼으로 큰 화면에서도 액션 열이 가려지지 않도록 유지)
   const columns: TableColumn<TermDictionaryResponse>[] = [
     {
       key: 'sourceTerm',
       label: '원문 용어',
-      width: isAdmin ? '16%' : '18%',
+      width: 'minmax(0, 1.4fr)',
       render: (item) => (
-        <span style={{ fontWeight: 500, color: '#000000' }}>{item.sourceTerm}</span>
+        <span style={{ fontWeight: 500, color: '#000000', overflowWrap: 'anywhere', lineHeight: 1.4 }}>
+          {item.sourceTerm}
+        </span>
       ),
     },
     {
       key: 'targetTerm',
       label: '번역 용어',
-      width: isAdmin ? '16%' : '18%',
+      width: 'minmax(0, 1.4fr)',
       render: (item) => (
-        <span style={{ fontWeight: 500, color: '#000000' }}>{item.targetTerm}</span>
+        <span style={{ fontWeight: 500, color: '#000000', overflowWrap: 'anywhere', lineHeight: 1.4 }}>
+          {item.targetTerm}
+        </span>
       ),
     },
     {
       key: 'languages',
       label: '언어',
-      width: isAdmin ? '9%' : '12%',
+      width: '86px',
       render: (item) => (
-        <span style={{ color: colors.primaryText, fontSize: '12px' }}>
+        <span style={{ color: colors.primaryText, fontSize: '12px', whiteSpace: 'nowrap' }}>
           {item.sourceLang} → {item.targetLang}
         </span>
       ),
@@ -355,9 +395,9 @@ export default function Glossary() {
     {
       key: 'category',
       label: '구분(분야)',
-      width: isAdmin ? '10%' : '12%',
+      width: 'minmax(0, 0.9fr)',
       render: (item) => (
-        <span style={{ color: colors.primaryText, fontSize: '12px' }}>
+        <span style={{ color: colors.primaryText, fontSize: '12px', overflowWrap: 'anywhere', lineHeight: 1.4 }}>
           {item.category || '-'}
         </span>
       ),
@@ -365,9 +405,9 @@ export default function Glossary() {
     {
       key: 'description',
       label: '설명',
-      width: isAdmin ? '15%' : '28%',
+      width: isAdmin ? 'minmax(0, 1.6fr)' : 'minmax(0, 2.2fr)',
       render: (item) => (
-        <span style={{ color: colors.primaryText, fontSize: '12px' }}>
+        <span style={{ color: colors.primaryText, fontSize: '12px', overflowWrap: 'anywhere', lineHeight: 1.4 }}>
           {item.description || '-'}
         </span>
       ),
@@ -376,9 +416,9 @@ export default function Glossary() {
       {
         key: 'deeplStatus',
         label: 'DeepL 연동',
-        width: '12%',
+        width: '104px',
         render: (item) => (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', whiteSpace: 'nowrap' }}>
             {item.deeplGlossaryId ? (
               <>
                 <span style={{ 
@@ -415,9 +455,9 @@ export default function Glossary() {
     {
       key: 'createdBy',
       label: '작성자',
-      width: isAdmin ? '9%' : '12%',
+      width: '84px',
       render: (item) => (
-        <span style={{ color: colors.primaryText, fontSize: '12px' }}>
+        <span style={{ color: colors.primaryText, fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.createdBy?.name || '-'}>
           {item.createdBy?.name || '-'}
         </span>
       ),
@@ -426,26 +466,64 @@ export default function Glossary() {
       {
         key: 'action',
         label: '액션',
-        width: '14%',
+        width: '108px',
         align: 'right' as const,
-        render: (item) => (
-          <div style={{ display: 'flex', gap: '4px', justifyContent: 'flex-end' }}>
-            <Button
-              variant="secondary"
-              onClick={() => handleEditClick(item)}
-              style={{ fontSize: '12px', padding: '6px 12px' }}
-            >
-              수정
-            </Button>
-            <Button
-              variant="danger"
-              onClick={() => handleDeleteClick(item)}
-              style={{ fontSize: '12px', padding: '6px 12px' }}
-            >
-              삭제
-            </Button>
-          </div>
-        ),
+        render: (item) => {
+          const isMenuOpen = actionMenuState?.term.id === item.id;
+          return (
+            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
+              <Button
+                variant="secondary"
+                onClick={(e) => {
+                  e?.stopPropagation();
+                  setActionMenuState(null);
+                  handleEditClick(item);
+                }}
+                style={{ fontSize: '12px', padding: '5px 10px', whiteSpace: 'nowrap' }}
+              >
+                수정
+              </Button>
+              <button
+                type="button"
+                data-glossary-action-menu="trigger"
+                aria-label="더보기"
+                aria-expanded={isMenuOpen}
+                title="더보기"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (isMenuOpen) {
+                    setActionMenuState(null);
+                    return;
+                  }
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const openUpward = rect.bottom + 56 > window.innerHeight;
+                  setActionMenuState({
+                    term: item,
+                    top: openUpward ? rect.top - 4 : rect.bottom + 4,
+                    right: Math.max(8, window.innerWidth - rect.right),
+                    openUpward,
+                  });
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: '28px',
+                  height: '28px',
+                  padding: 0,
+                  borderRadius: '4px',
+                  border: `1px solid ${colors.border}`,
+                  backgroundColor: isMenuOpen ? colors.sidebarBackground : colors.surface,
+                  color: '#374151',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                <MoreHorizontal size={15} />
+              </button>
+            </div>
+          );
+        },
       },
     ] : []),
   ];
@@ -585,6 +663,7 @@ export default function Glossary() {
               columns={columns}
               data={filteredTerms}
               emptyMessage="용어가 없습니다."
+              fitWidth
             />
             
             {/* 페이지네이션 */}
@@ -1246,6 +1325,64 @@ export default function Glossary() {
                 이 작업은 되돌릴 수 없습니다.
               </p>
             </Modal>
+
+            {/* 더보기(...) 삭제 드롭다운 메뉴 */}
+            {actionMenuState &&
+              createPortal(
+                <div
+                  data-glossary-action-menu="popover"
+                  role="menu"
+                  style={{
+                    position: 'fixed',
+                    top: `${actionMenuState.top}px`,
+                    right: `${actionMenuState.right}px`,
+                    transform: actionMenuState.openUpward ? 'translateY(-100%)' : undefined,
+                    zIndex: 9999,
+                    minWidth: '104px',
+                    backgroundColor: colors.surface,
+                    border: `1px solid ${colors.border}`,
+                    borderRadius: '6px',
+                    boxShadow: '0 6px 16px rgba(0, 0, 0, 0.12)',
+                    padding: '4px',
+                  }}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const targetTerm = actionMenuState.term;
+                      setActionMenuState(null);
+                      handleDeleteClick(targetTerm);
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      width: '100%',
+                      padding: '7px 10px',
+                      border: 'none',
+                      borderRadius: '4px',
+                      backgroundColor: 'transparent',
+                      color: '#DC2626',
+                      fontSize: '12px',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.backgroundColor = '#FEF2F2';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                    }}
+                  >
+                    <Trash2 size={13} />
+                    삭제
+                  </button>
+                </div>,
+                document.body
+              )}
           </>
         )}
       </div>

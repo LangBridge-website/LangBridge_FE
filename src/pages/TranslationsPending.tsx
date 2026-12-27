@@ -227,7 +227,7 @@ export default function TranslationsPending() {
 	const [startTranslationLoading, setStartTranslationLoading] = useState(false);
 	const [continueTranslationLoading, setContinueTranslationLoading] =
 		useState(false);
-	const [quickTab, setQuickTab] = useState<"untranslated" | "mine" | "all">(
+	const [quickTab, setQuickTab] = useState<"untranslated" | "mine" | "others" | "all">(
 		"untranslated",
 	);
 	const hasAutoSelectedTabRef = useRef(false);
@@ -550,15 +550,19 @@ export default function TranslationsPending() {
 	const quickTabCounts = useMemo(() => {
 		let untranslated = 0;
 		let mine = 0;
+		let others = 0;
 		for (const doc of documents) {
 			const copiesCount = generatedCopyCountBySourceId.get(doc.id);
+			const isMine = isMySourceInTranslation(doc.id);
 			if (copiesCount === 0) untranslated += 1;
-			if (isMySourceInTranslation(doc.id)) mine += 1;
+			if (isMine) mine += 1;
+			else if (copiesCount != null && copiesCount > 0) others += 1;
 		}
 		return {
 			all: documents.length,
 			untranslated,
 			mine,
+			others,
 		};
 	}, [documents, generatedCopyCountBySourceId, isMySourceInTranslation]);
 
@@ -683,6 +687,15 @@ export default function TranslationsPending() {
 			);
 		} else if (quickTab === "mine") {
 			list = list.filter((doc) => isMySourceInTranslation(doc.id));
+		} else if (quickTab === "others") {
+			list = list.filter((doc) => {
+				const copiesCount = generatedCopyCountBySourceId.get(doc.id);
+				return (
+					copiesCount != null &&
+					copiesCount > 0 &&
+					!isMySourceInTranslation(doc.id)
+				);
+			});
 		}
 		if (!isCopyFilterMode) return list;
 		return list.filter((doc) => {
@@ -859,10 +872,10 @@ export default function TranslationsPending() {
 				});
 				return;
 			}
-			alert("진행 중인 내 번역본을 찾을 수 없습니다. 새로고침 후 다시 시도해 주세요.");
+			alert("편집 중인 내 글을 찾을 수 없습니다. 화면을 새로고침한 뒤 다시 시도해 주세요.");
 		} catch (err) {
-			console.error("내 번역본 조회 실패:", err);
-			alert("내 번역본을 불러오는데 실패했습니다.");
+			console.error("내 편집본 조회 실패:", err);
+			alert("편집 중인 내 글을 불러오지 못했습니다.");
 		} finally {
 			setStartTranslationLoading(false);
 		}
@@ -873,7 +886,7 @@ export default function TranslationsPending() {
 
 		if (doc.status === "APPROVED" || doc.status === "PUBLISHED") {
 			const proceed = window.confirm(
-				"이 문서는 이미 번역이 완료된 문서입니다. 그래도 원문 기준으로 새 번역 작업을 시작하시겠습니까?",
+				"이미 편집이 완료된 글입니다. 그래도 처음부터 새로 편집을 시작할까요?",
 			);
 			if (!proceed) return;
 		}
@@ -920,7 +933,7 @@ export default function TranslationsPending() {
 			const msg =
 				err?.response?.data?.message ||
 				err?.message ||
-				"번역 시작에 실패했습니다.";
+				"편집을 시작하지 못했습니다. 잠시 후 다시 시도해 주세요.";
 			alert(msg);
 		} finally {
 			setStartTranslationLoading(false);
@@ -1046,7 +1059,7 @@ export default function TranslationsPending() {
 			const msg =
 				err?.response?.data?.message ||
 				err?.message ||
-				"작업 중단(삭제)에 실패했습니다.";
+				"작업 중단에 실패했습니다. 잠시 후 다시 시도해 주세요.";
 			alert(msg);
 		} finally {
 			setAbandonLoading(false);
@@ -1153,7 +1166,7 @@ export default function TranslationsPending() {
 		const name = row.adminSessionUser?.name;
 		return (
 			<span
-				title={name ? `관리자 번역 세션 · ${name}` : "관리자 번역 세션"}
+				title={name ? `현재 ${name} 관리자가 이 글을 직접 수정하고 있습니다.` : "현재 관리자가 이 글을 직접 수정하고 있습니다."}
 				style={{
 					display: "inline-block",
 					padding: "2px 5px",
@@ -1164,7 +1177,7 @@ export default function TranslationsPending() {
 					color: "#E65100",
 				}}
 			>
-				{name ? `관리자 번역 중 · ${name}` : "관리자 번역 중"}
+				{name ? `관리자 편집 중 · ${name}` : "관리자 편집 중"}
 			</span>
 		);
 	};
@@ -1207,7 +1220,7 @@ export default function TranslationsPending() {
 
 	const numberColumn: TableColumn<RowItem> = {
 		key: "rowNumber",
-		label: "번역 수",
+		label: "편집 수",
 		sortKey: "generatedCopyCount",
 		width: "minmax(2.5rem, max-content)",
 		align: "center",
@@ -1240,7 +1253,7 @@ export default function TranslationsPending() {
 						color: colors.primaryText,
 						fontWeight: 600,
 					}}
-					title="해당 원문에서 생성된 복사본 문서 수"
+					title="이 글에서 편집이 진행된 문서 수"
 				>
 					{generated}
 				</span>
@@ -1367,7 +1380,7 @@ export default function TranslationsPending() {
 									flexShrink: 0,
 								}}
 							>
-								(번역본)
+								(편집본)
 							</span>
 						)}
 					</div>
@@ -1418,7 +1431,7 @@ export default function TranslationsPending() {
 							</span>
 							{showMyTranslationBadge && (
 								<span
-									title="이 원문에 대해 내가 번역 중인 작업본이 있습니다."
+									title="내가 현재 편집 중인 글이 있습니다."
 									style={{
 										display: "inline-block",
 										padding: "2px 5px",
@@ -1429,7 +1442,7 @@ export default function TranslationsPending() {
 										color: "#E65100",
 									}}
 								>
-									내 번역
+									내 편집
 								</span>
 							)}
 						</>,
@@ -1525,7 +1538,7 @@ export default function TranslationsPending() {
 		},
 		{
 			key: "currentWorker",
-			label: "작업자",
+			label: "편집자",
 			width: "minmax(3.75rem, max-content)",
 			render: (item) => {
 				if (!item.isCopyRow || (item as RowItem).isLoadingRow)
@@ -1566,7 +1579,7 @@ export default function TranslationsPending() {
 					return (
 						<span
 							style={{ color: colors.primaryText, fontSize: "12px" }}
-							title="초벌 기준 v1부터 시작합니다. 누군가 번역 작업을 하면 v2부터 쌓입니다."
+							title="AI 초벌본(v1)입니다. 편집이 시작되면 v2, v3 순으로 기록됩니다."
 						>
 							v1
 						</span>
@@ -1662,10 +1675,10 @@ export default function TranslationsPending() {
 									if (e) e.stopPropagation();
 									handleStartTranslation(item);
 								}}
-								title="원문 기준으로 내 번역 작업을 새로 시작합니다 (한 원문당 1개)"
+								title="이 글의 편집을 처음부터 새로 시작합니다"
 								style={{ fontSize: "12px", padding: "6px 12px" }}
 							>
-								번역 시작
+								편집 시작
 							</Button>
 						)}
 						{showSourceResumeMyBtn && (
@@ -1675,10 +1688,10 @@ export default function TranslationsPending() {
 									if (e) e.stopPropagation();
 									handleResumeMyTranslationFromSource(item);
 								}}
-								title="내가 이 문서에서 진행 중인 번역본으로 바로 이동합니다"
+								title="내가 편집하던 글로 바로 이동합니다"
 								style={{ fontSize: "12px", padding: "6px 12px" }}
 							>
-								내 번역 이어하기
+								내 편집 이어하기
 							</Button>
 						)}
 						{showResumeBtn && (
@@ -1690,7 +1703,7 @@ export default function TranslationsPending() {
 										state: { from: "/translations/pending" },
 									});
 								}}
-								title="내가 진행 중인 이 번역본을 계속 작성합니다"
+								title="내가 편집 중인 이 글을 계속 다듬습니다"
 								style={{ fontSize: "12px", padding: "6px 12px" }}
 							>
 								이어하기
@@ -1703,7 +1716,7 @@ export default function TranslationsPending() {
 									if (e) e.stopPropagation();
 									setAbandonTargetRow(row);
 								}}
-								title="진행 중인 내 번역본을 중단(삭제)합니다"
+								title="편집 중이던 내 글을 취소하고 지웁니다"
 								style={{
 									fontSize: "12px",
 									padding: "6px 10px",
@@ -1721,7 +1734,7 @@ export default function TranslationsPending() {
 									if (e) e.stopPropagation();
 									setActionConfirmModal({ type: "takeover", row });
 								}}
-								title="이 번역본을 복사해 내 버전으로 이어서 번역합니다"
+								title="다른 분이 편집한 내용을 이어서 내 이름으로 계속 편집합니다"
 								style={{ fontSize: "12px", padding: "6px 12px" }}
 							>
 								이어받기
@@ -1734,7 +1747,7 @@ export default function TranslationsPending() {
 									if (e) e.stopPropagation();
 									setActionConfirmModal({ type: "directEdit", row });
 								}}
-								title="관리자: 이 복사본을 직접 열어 편집합니다"
+								title="관리자 전용: 새 글을 만들지 않고 이 분의 편집본을 바로 수정합니다"
 								style={{ fontSize: "12px", padding: "6px 10px" }}
 							>
 								직접 편집
@@ -1787,7 +1800,7 @@ export default function TranslationsPending() {
 						marginBottom: "1.25%",
 					}}
 				>
-					번역 목록
+					편집 목록
 				</h1>
 				<div
 					style={{
@@ -1802,13 +1815,13 @@ export default function TranslationsPending() {
 					}}
 				>
 					<div>
-						<strong style={{ color: "#111827" }}>번역 시작</strong>: 원문에서 내 번역본을 새로 만듭니다 (한 원문당 1개만 작업 가능) ·{" "}
-						<strong style={{ color: "#111827" }}>내 번역 이어하기</strong>: 내가 진행 중인 번역으로 바로 이동합니다 ·{" "}
-						<strong style={{ color: "#111827" }}>이어받기</strong>: 원문을 펼쳐 다른 봉사자의 번역본을 복사해 내 버전으로 이어서 번역합니다.
+						<strong style={{ color: "#111827" }}>편집 시작</strong>: 처음부터 내 편집을 새로 시작합니다 (한 글당 하나씩 진행할 수 있어요) ·{" "}
+						<strong style={{ color: "#111827" }}>내 편집 이어하기</strong>: 내가 편집하던 글로 바로 돌아갑니다 ·{" "}
+						<strong style={{ color: "#111827" }}>이어받기</strong>: 글을 펼쳐 다른 분이 편집한 내용을 이어서 편집합니다.
 					</div>
 				</div>
 
-				{/* 빠른 보기 탭: 미번역 / 내가 번역 중 / 전체 */}
+				{/* 빠른 보기 탭: 미편집 / 내가 편집 중 / 타인이 편집 중 / 전체 */}
 				<div
 					role="tablist"
 					aria-label="문서 빠른 보기"
@@ -1824,15 +1837,21 @@ export default function TranslationsPending() {
 						[
 							{
 								key: "untranslated",
-								label: "미번역 문서",
+								label: "미편집 문서",
 								count: quickTabCounts.untranslated,
-								desc: "아직 아무도 시작하지 않은 문서",
+								desc: "아직 아무도 편집을 시작하지 않은 문서",
 							},
 							{
 								key: "mine",
-								label: "내가 번역 중",
+								label: "내가 편집 중",
 								count: quickTabCounts.mine,
-								desc: "내가 진행 중인 문서",
+								desc: "내가 편집 진행 중인 문서",
+							},
+							{
+								key: "others",
+								label: "타인이 편집 중",
+								count: quickTabCounts.others,
+								desc: "다른 사람이 편집 진행 중인 문서",
 							},
 							{
 								key: "all",
@@ -2325,7 +2344,7 @@ export default function TranslationsPending() {
 							fontSize: "clamp(0.8rem, 0.95vw, 0.875rem)",
 						}}
 					>
-						{loading ? "로딩 중..." : "복사본 목록을 불러오는 중…"}
+						{loading ? "로딩 중..." : "편집 목록을 불러오는 중…"}
 					</div>
 				) : (
 					<Table
@@ -2371,10 +2390,12 @@ export default function TranslationsPending() {
 						}}
 						emptyMessage={
 							quickTab === "untranslated"
-								? "현재 미번역 문서가 없습니다. '전체 보기' 탭에서 진행 중인 문서를 이어받거나 확인해 보세요."
+								? "현재 미편집 문서가 없습니다. '타인이 편집 중'이나 '전체 보기' 탭에서 진행 중인 문서를 이어받거나 확인해 보세요."
 								: quickTab === "mine"
-									? "현재 번역 중인 내 문서가 없습니다. '미번역 문서'나 '전체 보기'에서 번역을 시작해 보세요."
-									: "표시할 문서가 없습니다. 필터 조건을 확인해 주세요."
+									? "현재 편집 중인 내 문서가 없습니다. '미편집 문서'나 '전체 보기'에서 편집을 시작해 보세요."
+									: quickTab === "others"
+										? "현재 다른 사람이 편집 중인 문서가 없습니다."
+										: "표시할 문서가 없습니다. 필터 조건을 확인해 주세요."
 						}
 						sortField={sortOption.field}
 						sortOrder={sortOption.order}
@@ -2419,7 +2440,7 @@ export default function TranslationsPending() {
 								marginBottom: "10px",
 							}}
 						>
-							이미 이 문서에서 번역 중인 작업본이 있습니다
+							이미 편집 중인 내 글이 있습니다
 						</h3>
 						<p
 							style={{
@@ -2429,10 +2450,10 @@ export default function TranslationsPending() {
 								marginBottom: "16px",
 							}}
 						>
-							중복 작업을 막기 위해 <strong>한 원문당 한 번에 하나의 번역본</strong>만 진행할 수 있습니다.
+							같은 글은 <strong>한 번에 하나씩만</strong> 편집할 수 있어요.
 							{duplicateModal.mode === "continue"
-								? " 선택한 다른 봉사자의 버전을 이어받으려면, 진행 중인 기존 내 번역본을 먼저 중단(삭제)해야 합니다."
-								: " 처음부터 새로 시작하려면, 진행 중인 기존 내 번역본을 먼저 중단(삭제)해야 합니다."}
+								? " 선택한 다른 분의 편집본을 이어받으려면, 먼저 내가 편집하던 글을 비워야 합니다."
+								: " 처음부터 새로 편집하려면, 먼저 내가 편집하던 글을 비워야 합니다."}
 						</p>
 						<div
 							style={{
@@ -2445,7 +2466,7 @@ export default function TranslationsPending() {
 								marginBottom: "18px",
 							}}
 						>
-							진행 중인 내 문서: <strong>{duplicateModal.existingCopyTitle}</strong>
+							내가 편집 중인 글: <strong>{duplicateModal.existingCopyTitle}</strong>
 						</div>
 						<div
 							style={{
@@ -2466,7 +2487,7 @@ export default function TranslationsPending() {
 								disabled={replaceSubmitting}
 								style={{ width: "100%", fontSize: "13px", padding: "9px 12px" }}
 							>
-								기존 내 번역 이어하기
+								내가 편집하던 글 이어하기
 							</Button>
 							<Button
 								variant="secondary"
@@ -2483,8 +2504,8 @@ export default function TranslationsPending() {
 								{replaceSubmitting
 									? "처리 중..."
 									: duplicateModal.mode === "continue"
-										? "기존 내 번역 삭제하고 이 버전 이어받기"
-										: "기존 내 번역 삭제하고 처음부터 새로 시작"}
+										? "내 글 지우고 이 편집본 이어받기"
+										: "내 글 지우고 처음부터 새로 편집하기"}
 							</Button>
 							<Button
 								variant="secondary"
@@ -2683,8 +2704,8 @@ export default function TranslationsPending() {
 							}}
 						>
 							{actionConfirmModal.type === "takeover"
-								? "이 번역본을 이어받으시겠습니까?"
-								: "다른 작업자의 문서를 직접 편집하시겠습니까?"}
+								? "이 편집본을 이어서 편집할까요?"
+								: "다른 분의 편집본을 바로 수정할까요?"}
 						</h3>
 						<div
 							style={{
@@ -2698,11 +2719,11 @@ export default function TranslationsPending() {
 							}}
 						>
 							<div>
-								대상 문서: <strong>{actionConfirmModal.row.title}</strong>
+								글 제목: <strong>{actionConfirmModal.row.title}</strong>
 							</div>
 							{actionConfirmModal.row.currentWorker && (
 								<div style={{ marginTop: "4px", color: colors.secondaryText }}>
-									기존 작업자: <strong>{actionConfirmModal.row.currentWorker}</strong>
+									편집자: <strong>{actionConfirmModal.row.currentWorker}</strong>
 								</div>
 							)}
 						</div>
@@ -2716,11 +2737,11 @@ export default function TranslationsPending() {
 								}}
 							>
 								<p style={{ margin: "0 0 8px 0" }}>
-									• 기존 작업자의 문서는 <strong>그대로 유지</strong>되며, 현재 번역 내용을 복사해{" "}
-									<strong>내 전용 새 버전</strong>으로 이어서 번역합니다.
+									• 다른 분이 편집해 둔 내용은 <strong>그대로 남고</strong>, 그 내용을 그대로 가져와{" "}
+									<strong>내 이름으로 이어서 편집</strong>합니다.
 								</p>
 								<p style={{ margin: 0 }}>
-									• 이미 이 원문에서 진행 중인 내 작업본이 있다면, 기존 작업을 이어할지 교체할지 다음 단계에서 선택할 수 있습니다.
+									• 이미 이 글을 내가 따로 편집 중이었다면, 다음 화면에서 기존 글을 이어할지 새로 바꿀지 고를 수 있습니다.
 								</p>
 								{actionConfirmModal.row.latestHandover?.memo && (
 									<div
@@ -2749,19 +2770,19 @@ export default function TranslationsPending() {
 								}}
 							>
 								<p style={{ margin: "0 0 8px 0" }}>
-									• 새 버전을 만들지 않고{" "}
+									• 새 편집본을 따로 만들지 않고{" "}
 									<strong>
 										{actionConfirmModal.row.currentWorker
-											? `${actionConfirmModal.row.currentWorker}님의 기존 작업본`
-											: "선택한 기존 작업본"}
+											? `${actionConfirmModal.row.currentWorker}님이 편집 중인 글`
+											: "선택한 편집본"}
 									</strong>
-									을 직접 열어 수정합니다. (관리자 전용)
+									을 바로 열어서 수정합니다. (관리자 전용)
 								</p>
 								<p style={{ margin: "0 0 8px 0" }}>
-									• 관리자가 직접 편집하는 동안에는 동일 원문의 봉사자 임시 저장 및 완료가 일시 제한됩니다.
+									• 수정하는 동안에는 내용이 겹치지 않도록 다른 분의 저장과 제출이 잠시 막힙니다.
 								</p>
 								<p style={{ margin: 0 }}>
-									• 기존 작업본을 보존하면서 내 새 버전으로 작업하려면 <strong>이어받기</strong>를 이용해 주세요.
+									• 원래 편집 내용을 건드리지 않고 내 버전으로 따로 작업하고 싶다면 <strong>이어받기</strong>를 눌러주세요.
 								</p>
 							</div>
 						)}
@@ -2795,8 +2816,8 @@ export default function TranslationsPending() {
 								style={{ fontSize: "12px" }}
 							>
 								{actionConfirmModal.type === "takeover"
-									? "내 버전으로 이어받기"
-									: "직접 편집으로 열기"}
+									? "이어받아서 편집하기"
+									: "바로 수정하기"}
 							</Button>
 						</div>
 					</div>
@@ -2838,7 +2859,7 @@ export default function TranslationsPending() {
 								marginBottom: "10px",
 							}}
 						>
-							진행 중인 번역을 중단할까요?
+							편집하던 글을 중단할까요?
 						</h3>
 						<p
 							style={{
@@ -2848,8 +2869,8 @@ export default function TranslationsPending() {
 								marginBottom: "18px",
 							}}
 						>
-							<strong>{abandonTargetRow.title}</strong> 복사본과 지금까지 임시 저장한 내용이 삭제됩니다.
-							중단 후에는 원문에서 새로 시작하거나 다른 봉사자의 버전을 이어받을 수 있습니다.
+							<strong>{abandonTargetRow.title}</strong>에서 지금까지 편집하고 저장해 둔 내 내용이 모두 지워집니다.
+							중단한 뒤에는 처음부터 새로 편집하거나, 다른 분이 편집한 글을 이어받아 진행할 수 있습니다.
 						</p>
 						<div
 							style={{
@@ -2876,7 +2897,7 @@ export default function TranslationsPending() {
 									borderColor: "#DC2626",
 								}}
 							>
-								{abandonLoading ? "삭제 중..." : "작업 중단(삭제)"}
+								{abandonLoading ? "중단하는 중..." : "편집 중단하기"}
 							</Button>
 						</div>
 					</div>
