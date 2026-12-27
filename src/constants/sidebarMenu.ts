@@ -25,11 +25,11 @@ export const sidebarMenu: MenuItem[] = [
   },
   {
     key: 'translation_work',
-    label: '번역 작업',
+    label: '문서 편집',
     roles: [UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.VOLUNTEER],
     icon: 'FileText',
     children: [
-      { label: '번역 목록', path: '/translations/pending' },
+      { label: '편집 목록', path: '/translations/pending' },
       { label: '내가 작업 중인 문서', path: '/translations/working' },
       { label: '찜한 문서', path: '/translations/favorites' },
     ],

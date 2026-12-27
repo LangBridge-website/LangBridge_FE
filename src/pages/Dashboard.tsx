@@ -550,7 +550,7 @@ const Dashboard: React.FC = () => {
                         onClick={() => handleQuickStartDocument(doc)}
                         style={{ fontSize: '12px', padding: '6px 12px', flexShrink: 0 }}
                       >
-                        {startingDocId === doc.id ? '시작 중...' : '번역 시작'}
+                        {startingDocId === doc.id ? '시작 중...' : '편집 시작'}
                       </Button>
                     </div>
                   ))}
@@ -573,7 +573,7 @@ const Dashboard: React.FC = () => {
                 onClick={() => navigate('/translations/pending')}
                 className="w-full"
               >
-                번역 목록 전체 보기
+                편집 목록 전체 보기
               </Button>
             </div>
           </Card>
