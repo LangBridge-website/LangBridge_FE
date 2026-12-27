@@ -816,7 +816,7 @@ export default function TranslationsFavorites() {
 		const name = row.adminSessionUser?.name;
 		return (
 			<span
-				title={name ? `관리자 번역 세션 · ${name}` : "관리자 번역 세션"}
+				title={name ? `현재 ${name} 관리자가 이 글을 직접 수정하고 있습니다.` : "현재 관리자가 이 글을 직접 수정하고 있습니다."}
 				style={{
 					display: "inline-block",
 					padding: "2px 5px",
@@ -827,7 +827,7 @@ export default function TranslationsFavorites() {
 					color: "#E65100",
 				}}
 			>
-				{name ? `관리자 번역 중 · ${name}` : "관리자 번역 중"}
+				{name ? `관리자 편집 중 · ${name}` : "관리자 편집 중"}
 			</span>
 		);
 	};
@@ -926,7 +926,7 @@ export default function TranslationsFavorites() {
 
 	const numberColumn: TableColumn<RowItem> = {
 		key: "rowNumber",
-		label: "번역 수",
+		label: "편집 수",
 		sortKey: "generatedCopyCount",
 		width: "minmax(2.5rem, max-content)",
 		align: "center",
@@ -1071,7 +1071,7 @@ export default function TranslationsFavorites() {
 									flexShrink: 0,
 								}}
 							>
-								(번역본)
+								(편집본)
 							</span>
 						)}
           </div>
@@ -1123,7 +1123,7 @@ export default function TranslationsFavorites() {
 							</span>
 							{showMyTranslationBadge && (
 								<span
-									title="이 원문에 대해 내가 번역 중인 복사본이 있습니다."
+									title="내가 현재 편집 중인 글이 있습니다."
 									style={{
 										display: "inline-block",
 										padding: "2px 5px",
@@ -1134,7 +1134,7 @@ export default function TranslationsFavorites() {
 										color: "#E65100",
 									}}
 								>
-									내 번역
+									내 편집
 								</span>
 							)}
 						</>,
@@ -1365,7 +1365,7 @@ export default function TranslationsFavorites() {
                 }}
 								style={{ fontSize: "12px", padding: "6px 12px" }}
               >
-								번역 시작
+								편집 시작
               </Button>
             )}
 						{showResumeBtn && (

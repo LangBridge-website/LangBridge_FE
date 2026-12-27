@@ -841,10 +841,10 @@ export default function TranslationsWorking() {
 				});
 				return;
 			}
-			alert("진행 중인 내 번역본을 찾을 수 없습니다.");
+			alert("편집 중인 내 글을 찾을 수 없습니다.");
 		} catch (err) {
-			console.error("내 번역본 조회 실패:", err);
-			alert("내 번역본을 불러오는데 실패했습니다.");
+			console.error("내 편집본 조회 실패:", err);
+			alert("편집 중인 내 글을 불러오지 못했습니다.");
 		} finally {
 			setStartTranslationLoading(false);
 		}
@@ -855,7 +855,7 @@ export default function TranslationsWorking() {
 
 		if (doc.status === "APPROVED" || doc.status === "PUBLISHED") {
 			const proceed = window.confirm(
-				"이 문서는 이미 번역이 완료된 문서입니다. 그래도 원문 기준으로 새 번역 작업을 시작하시겠습니까?",
+				"이미 편집이 완료된 글입니다. 그래도 처음부터 새로 편집을 시작할까요?",
 			);
 			if (!proceed) return;
 		}
@@ -865,7 +865,7 @@ export default function TranslationsWorking() {
 			const myCopy = await documentApi.getMyCopyBySourceId(doc.id);
 			if (myCopy && myCopy.status === "IN_TRANSLATION") {
 				const replace = window.confirm(
-					"이미 이 문서에서 번역 중인 내 작업본이 있습니다.\n기존 내 번역본을 중단(삭제)하고 처음부터 새로 시작하시겠습니까?\n(취소하면 기존 번역을 유지합니다.)",
+					"이미 내가 편집 중인 글이 있습니다.\n편집하던 내 글을 지우고 처음부터 새로 시작할까요?\n(취소하면 기존 글을 그대로 유지합니다.)",
 				);
 				if (!replace) return;
 				replaceExisting = true;
@@ -890,7 +890,7 @@ export default function TranslationsWorking() {
 			const msg =
 				anyErr?.response?.data?.message ||
 				anyErr?.message ||
-				"번역 시작에 실패했습니다.";
+				"편집을 시작하지 못했습니다. 잠시 후 다시 시도해 주세요.";
 			alert(msg);
 		} finally {
 			setStartTranslationLoading(false);
@@ -905,7 +905,7 @@ export default function TranslationsWorking() {
 			const myCopy = await documentApi.getMyCopyBySourceId(sourceId);
 			if (myCopy && myCopy.status === "IN_TRANSLATION") {
 				const replace = window.confirm(
-					"한 원문에는 하나의 번역본만 진행할 수 있습니다.\n기존 내 번역본을 중단(삭제)하고 이 버전을 이어받으시겠습니까?",
+					"같은 글은 한 번에 하나씩만 편집할 수 있어요.\n편집하던 내 글을 지우고 이 편집본을 이어받을까요?",
 				);
 				if (!replace) return;
 				replaceExisting = true;
@@ -939,7 +939,7 @@ export default function TranslationsWorking() {
 
 	const handleAbandonMyCopy = async (row: WorkingRowItem) => {
 		const confirmed = window.confirm(
-			`"${row.title}" 번역 작업을 중단(삭제)하시겠습니까?\n임시 저장된 내용이 삭제되며, 이후 새로 시작하거나 다른 버전을 이어받을 수 있습니다.`,
+			`"${row.title}" 편집을 중단할까요?\n지금까지 편집하고 저장해 둔 내 내용이 모두 지워지며, 이후 처음부터 새로 편집하거나 다른 분의 글을 이어받을 수 있습니다.`,
 		);
 		if (!confirmed) return;
 		try {
@@ -982,7 +982,7 @@ export default function TranslationsWorking() {
 			alert(
 				anyErr?.response?.data?.message ||
 					anyErr?.message ||
-					"작업 중단(삭제)에 실패했습니다.",
+					"작업 중단에 실패했습니다. 잠시 후 다시 시도해 주세요.",
 			);
 		}
 	};
@@ -999,7 +999,7 @@ export default function TranslationsWorking() {
 		const name = row.adminSessionUser?.name;
 		return (
 			<span
-				title={name ? `관리자 번역 세션 · ${name}` : "관리자 번역 세션"}
+				title={name ? `현재 ${name} 관리자가 이 글을 직접 수정하고 있습니다.` : "현재 관리자가 이 글을 직접 수정하고 있습니다."}
 				style={{
 					display: "inline-block",
 					padding: "2px 5px",
@@ -1010,7 +1010,7 @@ export default function TranslationsWorking() {
 					color: "#E65100",
 				}}
 			>
-				{name ? `관리자 번역 중 · ${name}` : "관리자 번역 중"}
+				{name ? `관리자 편집 중 · ${name}` : "관리자 편집 중"}
 			</span>
 		);
 	};
@@ -1109,7 +1109,7 @@ export default function TranslationsWorking() {
 
 	const numberColumn: TableColumn<WorkingRowItem> = {
 		key: "rowNumber",
-		label: "번역 수",
+		label: "편집 수",
 		sortKey: "generatedCopyCount",
 		width: "minmax(2.5rem, max-content)",
 		align: "center",
@@ -1219,7 +1219,7 @@ export default function TranslationsWorking() {
 								flexShrink: 0,
 							}}
 						>
-							(번역본)
+							(편집본)
 						</span>
 					)}
 				</div>
@@ -1271,7 +1271,7 @@ export default function TranslationsWorking() {
 							</span>
 							{showMyTranslationBadge && (
 								<span
-									title="이 원문에 대해 내가 번역 중인 복사본이 있습니다."
+									title="내가 현재 편집 중인 글이 있습니다."
 									style={{
 										display: "inline-block",
 										padding: "2px 5px",
@@ -1282,7 +1282,7 @@ export default function TranslationsWorking() {
 										color: "#E65100",
 									}}
 								>
-									내 번역
+									내 편집
 								</span>
 							)}
 						</>,
@@ -1520,7 +1520,7 @@ export default function TranslationsWorking() {
 								}}
 								style={{ fontSize: "12px", padding: "6px 12px" }}
 							>
-								번역 시작
+								편집 시작
 							</Button>
 						)}
 						{showSourceResumeMyBtn && (
@@ -1532,7 +1532,7 @@ export default function TranslationsWorking() {
 								}}
 								style={{ fontSize: "12px", padding: "6px 12px" }}
 							>
-								내 번역 이어하기
+								내 편집 이어하기
 							</Button>
 						)}
 						{showResumeBtn && (
@@ -1572,7 +1572,7 @@ export default function TranslationsWorking() {
 								onClick={(e) => {
 									if (e) e.stopPropagation();
 									const ok = window.confirm(
-										`[이어받기 안내]\n\n• 기존 작업자(${row.currentWorker || "다른 봉사자"})의 문서는 그대로 유지됩니다.\n• 현재 번역 내용을 복사해 내 전용 새 버전으로 이어서 번역합니다.\n\n이 버전으로 이어받으시겠습니까?`,
+										`[이어받기 안내]\n\n• 다른 분(${row.currentWorker || "편집자"})이 편집해 둔 내용은 그대로 남습니다.\n• 그 내용을 그대로 가져와 내 이름으로 이어서 편집합니다.\n\n이어받아서 편집할까요?`,
 									);
 									if (!ok) return;
 									handleHandoverContinue(row);
@@ -1588,7 +1588,7 @@ export default function TranslationsWorking() {
 								onClick={(e) => {
 									if (e) e.stopPropagation();
 									const ok = window.confirm(
-										`[관리자 직접 편집 안내]\n\n• 새 버전을 만들지 않고 ${row.currentWorker ? `${row.currentWorker}님의 기존 작업본` : "선택한 기존 작업본"}을 직접 수정합니다.\n• 편집 중에는 동일 원문의 봉사자 임시 저장·완료가 일시 제한됩니다.\n• 기존 문서를 보존하려면 '이어받기'를 사용해 주세요.\n\n직접 편집으로 이동하시겠습니까?`,
+										`[관리자 직접 편집 안내]\n\n• 새 편집본을 따로 만들지 않고 ${row.currentWorker ? `${row.currentWorker}님이 편집 중인 글` : "선택한 편집본"}을 바로 수정합니다.\n• 수정하는 동안에는 내용이 겹치지 않도록 다른 분의 저장과 제출이 잠시 막힙니다.\n• 원래 편집 내용을 건드리지 않고 내 버전으로 작업하려면 '이어받기'를 눌러주세요.\n\n바로 수정하러 이동할까요?`,
 									);
 									if (!ok) return;
 									navigate(`/translations/${item.id}/work`, {
